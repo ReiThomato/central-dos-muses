@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { getInitialData } from "@/lib/data";
+import { getOwnerSession } from "@/lib/auth";
 import Hub from "@/components/Hub";
+import LoginScreen from "@/components/LoginScreen";
 
 // `connection()` faz a busca esperar a requisição, para o modo ao vivo
 // (Firestore) refletir os dados mais recentes. O Suspense deixa a página
@@ -13,6 +15,17 @@ async function HubLoader() {
   return <Hub initialData={initialData} />;
 }
 
+// Portão do hub: sem sessão válida do dono, nenhum dado é renderizado
+// no servidor — só a tela de login. Fica dentro do Suspense porque
+// `cookies()` é dado de requisição e não pode ser pré-renderizado.
+async function Gate() {
+  const session = await getOwnerSession();
+  if (!session) {
+    return <LoginScreen />;
+  }
+  return <HubLoader />;
+}
+
 export default function Home() {
   return (
     <Suspense
@@ -22,7 +35,7 @@ export default function Home() {
         </div>
       }
     >
-      <HubLoader />
+      <Gate />
     </Suspense>
   );
 }

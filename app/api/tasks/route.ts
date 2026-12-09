@@ -1,9 +1,12 @@
 // POST /api/tasks — cria uma tarefa (usado pela caixa de entrada,
 // que divide um pedido do Hyago em tarefas por função).
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { insertTaskLive } from "@/lib/data";
 
 export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = (await req.json().catch(() => null)) as Record<
     string,
     unknown

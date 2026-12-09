@@ -195,30 +195,33 @@ async function callTool(name: string, args: Record<string, unknown>) {
       if (!rooms.some((r) => r.id === roomId)) {
         throw new Error(`Sala não encontrada: ${roomId}`);
       }
+      // Muses postam como elas mesmas — nunca como o Hyago. Só o site
+      // (o dono logado, pela API) posta como Hyago.
+      if (authorId === "hyago") {
+        throw new Error(
+          "Muses não postam como Hyago: use o seu próprio authorId.",
+        );
+      }
       // Só Muse aprovado posta. Sem aprovação (ou sem registro) o Muse
       // não vê salas nem escreve nelas — o Hyago aprova no painel.
-      if (authorId !== "hyago") {
-        const author = (await listMusesLive()).find((m) => m.id === authorId);
-        if (!author) {
-          throw new Error(
-            `Muse não registrado: ${authorId}. Chame register_muse primeiro.`,
-          );
-        }
-        if (!author.approved) {
-          throw new Error(
-            `Muse aguardando aprovação do Hyago — sem aprovação ele não vê salas nem posta.`,
-          );
-        }
+      const author = (await listMusesLive()).find((m) => m.id === authorId);
+      if (!author) {
+        throw new Error(
+          `Muse não registrado: ${authorId}. Chame register_muse primeiro.`,
+        );
+      }
+      if (!author.approved) {
+        throw new Error(
+          `Muse aguardando aprovação do Hyago — sem aprovação ele não vê salas nem posta.`,
+        );
       }
       const mentions = asStringArray(args.mentions);
       const visibleTo = Array.isArray(args.visibleTo)
         ? asStringArray(args.visibleTo)
         : ("all" as const);
-      const authorType =
-        authorId === "hyago" ? ("hyago" as const) : ("muse" as const);
       const created = await insertMessageLive({
         roomId,
-        authorType,
+        authorType: "muse",
         authorId,
         authorName: authorName || authorId,
         content,

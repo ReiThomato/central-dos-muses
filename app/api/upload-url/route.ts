@@ -1,9 +1,12 @@
 // POST /api/upload-url — gera URL pré-assinada de upload direto no R2.
 // O arquivo nunca passa por aqui: o navegador envia direto para o R2.
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { requestUploadUrl } from "@/lib/storage";
 
 export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = (await req.json().catch(() => null)) as Record<
     string,
     unknown

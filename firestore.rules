@@ -1,47 +1,52 @@
 rules_version = '2';
 
 // Regras do Cloud Firestore da Central dos Muses.
+//
+// ATENÇÃO: este repositório é PÚBLICO — o e-mail do dono aparece abaixo
+// de propósito. Só a conta do dono lê e escreve neste banco; as escritas
+// do aplicativo passam pelo servidor (Admin SDK), que ignora estas regras.
 // A regra de visibilidade (@muse só é visto pelo destinatário) é aplicada
 // no código do app (campo `visibleTo` da mensagem) e no MCP — as regras
-// do Firestore não conseguem expressar essa lógica sozinhas, então aqui
-// o acesso é por autenticação; o filtro fino acontece na aplicação.
+// do Firestore não conseguem expressar essa lógica sozinhas.
 //
-// Para endurecer depois: restrinja a leitura de `messages` às salas das
-// quais o usuário é membro (coleção `roomMembers`).
+// ESTAS REGRAS AINDA NÃO ESTÃO PUBLICADAS no console do Firebase.
+// Para publicar: console.firebase.google.com → projeto Central dos Muses
+// → Firestore Database → Regras → colar este arquivo → Publicar.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
+    function isOwner() {
+      return request.auth != null &&
+        request.auth.token.email == 'hyago.my@gmail.com';
     }
 
-    // Catálogo de Muses e regras: leitura pública, escrita só pelo servidor.
+    // Catálogo de Muses e regras: só o dono lê; escrita só pelo servidor.
     match /muses/{id} {
-      allow read: if true;
+      allow read: if isOwner();
       allow write: if false;
     }
     match /rules/{id} {
-      allow read: if true;
+      allow read: if isOwner();
       allow write: if false;
     }
 
-    // Salas, membros, mensagens, arquivos e tarefas: só quem entrou.
+    // Salas, membros, mensagens, arquivos e tarefas: só o dono.
     match /rooms/{id} {
-      allow read, create: if isSignedIn();
+      allow read, create: if isOwner();
       allow update, delete: if false;
     }
     match /roomMembers/{id} {
-      allow read, write: if isSignedIn();
+      allow read, write: if isOwner();
     }
     match /messages/{id} {
-      allow read, create: if isSignedIn();
+      allow read, create: if isOwner();
       allow update, delete: if false;
     }
     match /assets/{id} {
-      allow read, create: if isSignedIn();
+      allow read, create: if isOwner();
       allow update, delete: if false;
     }
     match /tasks/{id} {
-      allow read, create, update: if isSignedIn();
+      allow read, create, update: if isOwner();
       allow delete: if false;
     }
   }

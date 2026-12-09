@@ -1,10 +1,13 @@
 // POST /api/rooms — cria uma sala (projeto ou DM com um Muse).
 // PATCH /api/rooms — atualiza uma sala (ex.: memberIds nas permissões).
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { insertRoomLive, updateRoomLive } from "@/lib/data";
 import type { Room } from "@/lib/types";
 
 export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = (await req.json().catch(() => null)) as Record<
     string,
     unknown
@@ -26,6 +29,8 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = (await req.json().catch(() => null)) as Record<
     string,
     unknown

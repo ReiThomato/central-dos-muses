@@ -3,6 +3,7 @@
 // Em modo demonstração devolve o objeto sem persistir;
 // com o Firebase configurado, grava no Firestore.
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import {
   deleteRuleLive,
   insertRuleLive,
@@ -21,6 +22,8 @@ function asKind(value: unknown): Rule["kind"] {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = await readBody(req);
   if (!body || typeof body.text !== "string" || !body.text.trim()) {
     return Response.json({ error: "text é obrigatório" }, { status: 400 });
@@ -33,6 +36,8 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = await readBody(req);
   if (!body || typeof body.id !== "string" || !body.id.trim()) {
     return Response.json({ error: "id é obrigatório" }, { status: 400 });
@@ -56,6 +61,8 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = await readBody(req);
   if (!body || typeof body.id !== "string" || !body.id.trim()) {
     return Response.json({ error: "id é obrigatório" }, { status: 400 });

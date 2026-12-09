@@ -11,6 +11,7 @@
 // requisição é independente); com o Firebase configurado, grava no
 // Firestore.
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { deleteMuseLive, updateMuseLive } from "@/lib/data";
 
 type Body = Record<string, unknown> | null;
@@ -19,7 +20,9 @@ async function readBody(req: Request): Promise<Body> {
   return (await req.json().catch(() => null)) as Body;
 }
 
-export async function POST() {
+export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   return Response.json(
     {
       error:
@@ -30,6 +33,8 @@ export async function POST() {
 }
 
 export async function PATCH(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = await readBody(req);
   if (!body || typeof body.id !== "string" || !body.id.trim()) {
     return Response.json({ error: "id é obrigatório" }, { status: 400 });
@@ -54,6 +59,8 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = await readBody(req);
   if (!body || typeof body.id !== "string" || !body.id.trim()) {
     return Response.json({ error: "id é obrigatório" }, { status: 400 });

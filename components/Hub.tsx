@@ -66,6 +66,32 @@ function canSee(msg: ChatMessage, persona: string): boolean {
   return msg.visibleTo.includes(persona);
 }
 
+/**
+ * Chamadas à API do próprio hub com o ID token do dono. O cookie de
+ * sessão vai junto sozinho (mesma origem). Em 401/403 a sessão não vale
+ * mais: recarrega para a tela de login.
+ */
+async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  try {
+    const token = await getFirebaseAuth()?.currentUser?.getIdToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {
+    // Sem usuário logado: a chamada segue só com o cookie de sessão.
+  }
+  const res = await fetch(path, { ...init, headers });
+  if (res.status === 401 || res.status === 403) {
+    window.location.reload();
+    throw new Error("Não autenticado");
+  }
+  return res;
+}
+
 export default function Hub({ initialData }: { initialData: HubData }) {
   const [muses, setMuses] = useState<Muse[]>(initialData.muses);
   const [rooms, setRooms] = useState<Room[]>(initialData.rooms);
@@ -171,7 +197,20 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   async function handleSignIn() {
     setAuthError(null);
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
+      const idToken = await cred.user.getIdToken();
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!res.ok) {
+        const auth = getFirebaseAuth();
+        if (auth) await signOut(auth);
+        setAuthError("Essa conta Google não é a dona do hub.");
+        return;
+      }
+      window.location.reload();
     } catch {
       setAuthError(
         "Não foi possível entrar com o Google. Verifique a configuração do Firebase no .env.local.",
@@ -180,8 +219,14 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   }
 
   async function handleSignOut() {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Segue o logout local mesmo sem o servidor.
+    }
     const auth = getFirebaseAuth();
     if (auth) await signOut(auth);
+    window.location.reload();
   }
 
   async function handleCreateRoom(name: string, memberIds: string[]) {
@@ -195,7 +240,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     setRooms((prev) => [...prev, room]);
     setCurrentRoomId(room.id);
     setView("chat");
-    fetch("/api/rooms", {
+    apiFetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, type: "projeto", memberIds }),
@@ -207,7 +252,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     setMuses((prev) =>
       prev.map((m) => (m.id === id ? { ...m, approved: true } : m)),
     );
-    fetch("/api/muses", {
+    apiFetch("/api/muses", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, approved: true }),
@@ -285,7 +330,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     if (profileMuse?.id === id) setProfileMuse(null);
     if (persona === id) setPersona("hyago");
     if (simulatedMuseId === id) setSimulatedMuseId(null);
-    fetch("/api/muses", {
+    apiFetch("/api/muses", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
@@ -295,7 +340,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   async function handleCreateRule(rule: Omit<Rule, "id">) {
     const created: Rule = { ...rule, id: `rule-${Date.now()}` };
     setRules((prev) => [...prev, created]);
-    fetch("/api/rules", {
+    apiFetch("/api/rules", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(rule),
@@ -309,7 +354,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     setRules((prev) =>
       prev.map((r) => (r.id === id ? { ...r, ...patch } : r)),
     );
-    fetch("/api/rules", {
+    apiFetch("/api/rules", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, ...patch }),
@@ -318,7 +363,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
 
   async function handleDeleteRule(id: string) {
     setRules((prev) => prev.filter((r) => r.id !== id));
-    fetch("/api/rules", {
+    apiFetch("/api/rules", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
@@ -330,7 +375,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       prev.map((r) => (r.id === roomId ? { ...r, memberIds } : r)),
     );
     setPermissionsOpen(false);
-    fetch("/api/rooms", {
+    apiFetch("/api/rooms", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: roomId, memberIds }),
@@ -366,7 +411,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     if (opts.attachment) {
       const file = opts.attachment;
       try {
-        const res = await fetch("/api/upload-url", {
+        const res = await apiFetch("/api/upload-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -442,7 +487,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       createdAt: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, msg]);
-    fetch("/api/messages", {
+    apiFetch("/api/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(msg),
@@ -471,7 +516,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       if (created.length > 0) {
         setTasks((prev) => [...prev, ...created]);
         created.forEach((t) =>
-          fetch("/api/tasks", {
+          apiFetch("/api/tasks", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(t),

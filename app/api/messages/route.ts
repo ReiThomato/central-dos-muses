@@ -2,10 +2,13 @@
 // Em modo demonstração devolve a mensagem criada sem persistir;
 // com o Firebase configurado, grava no Firestore.
 
+import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { insertMessageLive } from "@/lib/data";
 import type { ChatMessage } from "@/lib/types";
 
 export async function POST(req: Request) {
+  const auth = await requireOwner(req);
+  if (!auth.ok) return authErrorResponse(auth.status);
   const body = (await req.json().catch(() => null)) as Record<
     string,
     unknown

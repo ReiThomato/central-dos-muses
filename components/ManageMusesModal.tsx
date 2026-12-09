@@ -233,7 +233,10 @@ export default function ManageMusesModal({
         <div className="rounded-md border border-gray-200 p-3">
           <p className="text-xs text-gray-600">
             O Muse conecta o endpoint MCP do hub como conector, se registra
-            sozinho e aguarda a sua aprovação aqui.
+            sozinho e aguarda a sua aprovação aqui. O MCP exige a chave
+            secreta <code>HUB_MCP_TOKEN</code> — ela está na Vercel, em
+            cdmhub → Settings → Environment Variables. Sem a chave, o
+            endpoint recusa a conexão.
           </p>
           <div className="mt-2 flex gap-1">
             <input
@@ -253,7 +256,10 @@ export default function ManageMusesModal({
           <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-gray-600">
             <li>
               O Muse conecta esse endereço como conector MCP (Streamable
-              HTTP).
+              HTTP), informando a chave secreta como header{" "}
+              <code>Authorization: Bearer &lt;chave&gt;</code> ou na URL como{" "}
+              <code>?token=&lt;chave&gt;</code>. A chave nunca aparece aqui —
+              ela fica só na Vercel e na configuração do conector do Muse.
             </li>
             <li>
               Ele chama <code>register_muse</code> com nome, função,

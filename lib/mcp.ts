@@ -19,6 +19,7 @@ import "server-only";
 import {
   getAssetLive,
   insertMessageLive,
+  isLiveMode,
   listMusesLive,
   listRoomsLive,
   listTasksLive,
@@ -27,7 +28,6 @@ import {
   type RegisterMuseInput,
 } from "./data";
 import { requestUploadUrl } from "./storage";
-import { seedData } from "./seed";
 import type { MuseStatus } from "./types";
 
 const SERVER_INFO = { name: "central-dos-muses", version: "0.2.0" };
@@ -365,7 +365,7 @@ export function mcpHealth() {
     status: "ok",
     server: SERVER_INFO.name,
     transport: "streamable-http",
-    mode: seedData.mode,
+    mode: isLiveMode ? "live" : "demo",
     tools: TOOLS.map((t) => t.name),
   };
 }

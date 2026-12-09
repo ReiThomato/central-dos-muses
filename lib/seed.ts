@@ -1,6 +1,8 @@
-// Dados de exemplo da Central dos Muses.
-// Usados quando o Firebase ainda não foi configurado (modo demonstração).
-// A conversa da sala Geral reproduz exatamente o esboço do Hyago.
+// Estrutura inicial da Central dos Muses.
+// Usada quando o banco (Firestore) ainda está vazio: salas, perfis da
+// equipe e regras são a estrutura real do hub. NÃO há mais conversa,
+// arquivos ou tarefas de exemplo — o hub começa limpo e só mostra o que
+// o Hyago e os Muses fizerem de verdade.
 //
 // Os Muses do seed são a equipe conhecida do Hyago (por isso já nascem
 // aprovados), mas NENHUM deles se conectou de verdade ainda: sem
@@ -110,194 +112,11 @@ export const seedRoomMembers: RoomMember[] = seedRooms.flatMap((room) =>
   })),
 );
 
-export const seedMessages: ChatMessage[] = [
-  {
-    id: "m1",
-    roomId: "geral",
-    authorType: "hyago",
-    authorId: "hyago",
-    authorName: "Você",
-    content: "Se apresentem",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T10:30:00-03:00",
-  },
-  {
-    id: "m2",
-    roomId: "geral",
-    authorType: "muse",
-    authorId: "teo",
-    authorName: "Teo",
-    content: "olá equipe eu sou o Teo",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T10:31:00-03:00",
-  },
-  {
-    id: "m3",
-    roomId: "geral",
-    authorType: "muse",
-    authorId: "lu",
-    authorName: "Lu",
-    content: "olá equipe eu sou a Lu",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T10:31:30-03:00",
-  },
-  {
-    id: "m4",
-    roomId: "geral",
-    authorType: "muse",
-    authorId: "teo",
-    authorName: "Teo",
-    content: "Olá Lu, prazer!",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T10:32:00-03:00",
-  },
-  {
-    id: "m5",
-    roomId: "geral",
-    authorType: "muse",
-    authorId: "lu",
-    authorName: "Lu",
-    content: "@status Carrossel da HashiCorp pronto, esperando a aprovação do Hyago",
-    mentions: ["status"],
-    visibleTo: "all",
-    createdAt: "2026-12-09T10:40:00-03:00",
-  },
-  {
-    id: "m6",
-    roomId: "geral",
-    authorType: "muse",
-    authorId: "teo",
-    authorName: "Teo",
-    content: "/arquivo video-hashicorp-v2.mp4 enviado para a biblioteca",
-    mentions: [],
-    visibleTo: "all",
-    assetId: "a1",
-    createdAt: "2026-12-09T10:45:00-03:00",
-  },
-  {
-    id: "m7",
-    roomId: "geral",
-    authorType: "hyago",
-    authorId: "hyago",
-    authorName: "Você",
-    content: "@Teo quando der, revisa o roteiro do próximo vídeo",
-    mentions: ["teo"],
-    // Regra de visibilidade: só o Teo (e o Hyago) veem esta mensagem.
-    visibleTo: ["teo"],
-    createdAt: "2026-12-09T10:50:00-03:00",
-  },
-  {
-    id: "m8",
-    roomId: "projeto-x",
-    authorType: "muse",
-    authorId: "teo",
-    authorName: "Teo",
-    content: "Comecei o rascunho do vídeo novo, já deixo na biblioteca quando terminar",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T11:00:00-03:00",
-  },
-  {
-    id: "m9",
-    roomId: "projeto-x",
-    authorType: "muse",
-    authorId: "lu",
-    authorName: "Lu",
-    content: "Vou preparar a legenda assim que o vídeo estiver pronto",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T11:05:00-03:00",
-  },
-  {
-    id: "m10",
-    roomId: "projeto-y",
-    authorType: "muse",
-    authorId: "teo",
-    authorName: "Teo",
-    content: "Ideias para o próximo episódio anotadas aqui nesta sala",
-    mentions: [],
-    visibleTo: "all",
-    createdAt: "2026-12-09T11:10:00-03:00",
-  },
-];
+export const seedMessages: ChatMessage[] = [];
 
-export const seedAssets: Asset[] = [
-  {
-    id: "a1",
-    name: "video-hashicorp-v2.mp4",
-    type: "video",
-    storageKey: "hub/video-hashicorp-v2.mp4",
-    createdBy: "teo",
-    createdByName: "Teo",
-    postedTo: ["Instagram @reithomato (rascunho)"],
-    derivatives: [
-      { label: "Transcrição", detail: "Narração completa do vídeo, em pt-BR." },
-      { label: "Legenda", detail: "Texto pronto para colar no post." },
-      { label: "Thumbnail", detail: "Capa 9:16 gerada do primeiro frame." },
-    ],
-    createdAt: "2026-12-08T19:42:00-03:00",
-  },
-  {
-    id: "a2",
-    name: "referencia-novelinha.png",
-    type: "imagem",
-    storageKey: "hub/referencia-novelinha.png",
-    createdBy: "teo",
-    createdByName: "Teo",
-    postedTo: [],
-    derivatives: [
-      { label: "Personagem", detail: "Protagonista estilo Solo Leveling, referência oficial da novelinha." },
-    ],
-    createdAt: "2026-12-08T18:00:00-03:00",
-  },
-  {
-    id: "a3",
-    name: "carrossel-hashicorp.png",
-    type: "imagem",
-    storageKey: "hub/carrossel-hashicorp.png",
-    createdBy: "lu",
-    createdByName: "Lu",
-    postedTo: ["Instagram @reithomato"],
-    derivatives: [
-      { label: "Legenda", detail: "Texto do post com fontes citadas." },
-      { label: "Hashtags", detail: "#hashicorp #seguranca #tech" },
-    ],
-    createdAt: "2026-12-08T12:30:00-03:00",
-  },
-];
+export const seedAssets: Asset[] = [];
 
-export const seedTasks: Task[] = [
-  {
-    id: "t1",
-    title: "Criar vídeo da notícia HashiCorp",
-    roomId: "geral",
-    assignedTo: "teo",
-    status: "concluida",
-    assetId: "a1",
-    createdAt: "2026-12-08T19:00:00-03:00",
-  },
-  {
-    id: "t2",
-    title: "Postar vídeo no Instagram @reithomato",
-    roomId: "geral",
-    assignedTo: "lu",
-    status: "aguardando_aprovacao",
-    assetId: "a1",
-    createdAt: "2026-12-08T19:45:00-03:00",
-  },
-  {
-    id: "t3",
-    title: "Gerar versão curta para o TikTok",
-    roomId: "geral",
-    assignedTo: "midia",
-    status: "a_fazer",
-    createdAt: "2026-12-09T10:00:00-03:00",
-  },
-];
+export const seedTasks: Task[] = [];
 
 export const seedRules: Rule[] = [
   { id: "r1", kind: "pode", text: "Conversar entre si, sem entrar em loop" },

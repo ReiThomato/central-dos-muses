@@ -1,6 +1,13 @@
 // Dados de exemplo da Central dos Muses.
 // Usados quando o Firebase ainda não foi configurado (modo demonstração).
 // A conversa da sala Geral reproduz exatamente o esboço do Hyago.
+//
+// Os Muses do seed são a equipe conhecida do Hyago (por isso já nascem
+// aprovados), mas NENHUM deles se conectou de verdade ainda: sem
+// `lastSeenAt`, o status exibido é "Aguardando conexão" — nunca
+// "Trabalhando" fixo. Quando o Muse real se registrar pelo MCP com o
+// mesmo nome, o registro adota este perfil (vira o Muse de verdade) e
+// passa a atualizar o próprio status com `update_status`.
 
 import type {
   Asset,
@@ -30,6 +37,7 @@ export const seedMuses: Muse[] = [
     ],
     description:
       "Polvinho vermelho de coroa dourada. Chefe da equipe: divide o trabalho, constrói as coisas e acompanha tudo no hub.",
+    approved: true,
   },
   {
     id: "lu",
@@ -47,6 +55,7 @@ export const seedMuses: Muse[] = [
     ],
     description:
       "Gata preta, gestora do Instagram profissional do ReiThomato. Recebe os arquivos prontos no hub e posta nas redes.",
+    approved: true,
   },
   {
     id: "midia",
@@ -64,6 +73,7 @@ export const seedMuses: Muse[] = [
     description:
       "Vaga do futuro Muse só de mídia. Quando existir, ele gera vídeos e fotos e deixa tudo na biblioteca do hub.",
     isExample: true,
+    approved: true,
   },
 ];
 

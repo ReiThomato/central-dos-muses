@@ -2,6 +2,14 @@
 // Cada requisição POST é independente: sem sessão em memória (o que permite
 // rodar em funções serverless na Vercel). Ferramentas:
 //   list_rooms, send_message, list_tasks, get_asset, request_upload_url
+//   register_muse, update_status
+//
+// O Muse se conecta sozinho: chama `register_muse` para criar o próprio
+// perfil (nasce pendente), e `update_status` como sinal de vida — é assim
+// que o status dele aparece ao vivo no hub. Sem aprovação do Hyago ele
+// não vê salas nem posta: o `send_message` recusa autor não aprovado.
+// O perfil é do Muse: nome, função, ferramentas e status só mudam por
+// ele, nunca pelo painel do Hyago.
 //
 // Protocolo JSON-RPC 2.0: initialize, tools/list, tools/call e
 // notifications/initialized. Em modo demonstração os dados vêm do seed;
@@ -11,13 +19,18 @@ import "server-only";
 import {
   getAssetLive,
   insertMessageLive,
+  listMusesLive,
   listRoomsLive,
   listTasksLive,
+  registerMuseLive,
+  updateMuseStatusLive,
+  type RegisterMuseInput,
 } from "./data";
 import { requestUploadUrl } from "./storage";
 import { seedData } from "./seed";
+import type { MuseStatus } from "./types";
 
-const SERVER_INFO = { name: "central-dos-muses", version: "0.1.0" };
+const SERVER_INFO = { name: "central-dos-muses", version: "0.2.0" };
 
 const TOOLS = [
   {
@@ -87,6 +100,52 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "register_muse",
+    description:
+      "O Muse se registra sozinho no hub e cria o próprio perfil (nome, função, descrição, ferramentas, cor). Nasce PENDENTE: sem aprovação do Hyago ele não vê salas nem posta. Se já existe um perfil com o mesmo nome (ex.: o de exemplo do seed), o registro adota aquele perfil em vez de criar duplicata. Chame de novo para atualizar o próprio perfil — a aprovação é mantida.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nome do Muse (ex.: Teo, Lu)" },
+        role: { type: "string", description: "Função no hub (ex.: Chefe / orquestrador)" },
+        description: { type: "string", description: "Quem é este Muse e o que ele faz" },
+        tools: {
+          type: "array",
+          items: { type: "string" },
+          description: "Ferramentas que o Muse consegue usar",
+        },
+        color: {
+          type: "string",
+          enum: ["rosa", "azul", "cinza"],
+          description: "Cor do Muse no chat",
+        },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_status",
+    description:
+      "O Muse atualiza o próprio status (trabalhando, processando ou dormindo) com um texto livre opcional. Serve também de sinal de vida (heartbeat): sem sinal por 5 minutos o status exibido vira Dormindo. Chame a cada poucos minutos enquanto estiver ativo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        museId: { type: "string", description: "Id do Muse (o devolvido por register_muse)" },
+        status: {
+          type: "string",
+          enum: ["trabalhando", "processando", "dormindo"],
+        },
+        statusText: {
+          type: "string",
+          description: "Texto livre do que está fazendo (ex.: Editando o vídeo X)",
+        },
+      },
+      required: ["museId", "status"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 type JsonRpcRequest = {
@@ -136,6 +195,21 @@ async function callTool(name: string, args: Record<string, unknown>) {
       if (!rooms.some((r) => r.id === roomId)) {
         throw new Error(`Sala não encontrada: ${roomId}`);
       }
+      // Só Muse aprovado posta. Sem aprovação (ou sem registro) o Muse
+      // não vê salas nem escreve nelas — o Hyago aprova no painel.
+      if (authorId !== "hyago") {
+        const author = (await listMusesLive()).find((m) => m.id === authorId);
+        if (!author) {
+          throw new Error(
+            `Muse não registrado: ${authorId}. Chame register_muse primeiro.`,
+          );
+        }
+        if (!author.approved) {
+          throw new Error(
+            `Muse aguardando aprovação do Hyago — sem aprovação ele não vê salas nem posta.`,
+          );
+        }
+      }
       const mentions = asStringArray(args.mentions);
       const visibleTo = Array.isArray(args.visibleTo)
         ? asStringArray(args.visibleTo)
@@ -179,6 +253,59 @@ async function callTool(name: string, args: Record<string, unknown>) {
         typeof args.sizeBytes === "number" ? args.sizeBytes : undefined;
       const result = await requestUploadUrl(fileName, contentType, sizeBytes);
       return textResult(result);
+    }
+    case "register_muse": {
+      const name = asString(args.name);
+      if (!name.trim()) {
+        throw new Error("name é obrigatório");
+      }
+      const colorRaw = asString(args.color);
+      const color: RegisterMuseInput["color"] =
+        colorRaw === "rosa" || colorRaw === "azul" || colorRaw === "cinza"
+          ? colorRaw
+          : "cinza";
+      const created = await registerMuseLive({
+        name: name.trim(),
+        role: asString(args.role),
+        description: asString(args.description),
+        tools: asStringArray(args.tools),
+        color,
+      });
+      return textResult({
+        ...created,
+        approved: created.approved,
+        note: created.approved
+          ? "Perfil atualizado. Você já está aprovado e pode ver as salas e postar."
+          : "Registrado como PENDENTE. Peça ao Hyago para aprovar no painel do hub — sem aprovação você não vê salas nem posta.",
+      });
+    }
+    case "update_status": {
+      const museId = asString(args.museId);
+      const statusRaw = asString(args.status);
+      const status: MuseStatus | null =
+        statusRaw === "trabalhando" ||
+        statusRaw === "processando" ||
+        statusRaw === "dormindo"
+          ? statusRaw
+          : null;
+      if (!museId) throw new Error("museId é obrigatório");
+      if (!status) {
+        throw new Error("status deve ser trabalhando, processando ou dormindo");
+      }
+      const updated = await updateMuseStatusLive(
+        museId,
+        status,
+        typeof args.statusText === "string" ? args.statusText : undefined,
+      );
+      if (!updated) {
+        throw new Error(
+          `Muse não encontrado: ${museId}. Chame register_muse primeiro.`,
+        );
+      }
+      // Em modo demo o servidor não guarda nada (serverless): o objeto
+      // devolvido aqui tem só os campos atualizados, e quem chamou
+      // aplica no estado local. Com o Firebase, vem o perfil completo.
+      return textResult(updated);
     }
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);

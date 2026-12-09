@@ -11,8 +11,16 @@ export interface Muse {
   role: string;
   /** Cor do Muse no chat, como no esboço: Teo rosa, Lu azul, Mídia cinza. */
   color: "rosa" | "azul" | "cinza";
+  /**
+   * Último status informado pelo próprio Muse (via `update_status` do MCP).
+   * O status EXIBIDO é derivado em `lib/muse-status.ts`: sem sinal há mais
+   * de 5 minutos o Muse aparece como Dormindo, mesmo que o último status
+   * informado tenha sido outro. O Hyago nunca edita este campo.
+   */
   status: MuseStatus;
   statusLabel: string;
+  /** Texto livre do último `update_status` (ex.: "Editando o vídeo X"). */
+  statusText?: string;
   tools: string[];
   description: string;
   /**
@@ -20,6 +28,19 @@ export interface Muse {
    * do seed é um exemplo: a vaga existe, mas ninguém ocupa ela ainda.
    */
   isExample?: boolean;
+  /**
+   * O Muse só entra no time quando o Hyago aprova. O Muse se registra
+   * sozinho pelo MCP (`register_muse`) e nasce com `approved: false`;
+   * sem aprovação ele não vê salas nem posta. O Hyago só aprova ou
+   * remove — nunca cria nem edita o perfil do Muse.
+   */
+  approved: boolean;
+  /**
+   * ISO da última vez que o Muse deu sinal (registro ou `update_status`).
+   * Ausente = o Muse nunca se conectou: aparece como "Aguardando conexão".
+   */
+  lastSeenAt?: string | null;
+  createdAt?: string;
 }
 
 export type RoomType = "geral" | "projeto" | "dm";

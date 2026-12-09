@@ -117,6 +117,175 @@ export async function getAssetLive(assetId: string): Promise<Asset | null> {
   return withId<Asset>(doc.id, doc.data() as DocData);
 }
 
+/** Lista os Muses. Em modo demo, os do seed (aprovados, sem registro). */
+export async function listMusesLive(): Promise<Muse[]> {
+  if (!isLiveMode) return seedData.muses;
+  return listCollection<Muse>("muses");
+}
+
+export async function getMuseLive(id: string): Promise<Muse | null> {
+  if (!isLiveMode) {
+    return seedData.muses.find((m) => m.id === id) ?? null;
+  }
+  const db = getAdminDb();
+  if (!db) return null;
+  const doc = await db.collection("muses").doc(id).get();
+  if (!doc.exists) return null;
+  return withId<Muse>(doc.id, doc.data() as DocData);
+}
+
+/** Normaliza um nome para comparar/derivar id: sem acento, minúsculo. */
+export function normalizeMuseName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function slugMuseId(name: string): string {
+  return `muse-${normalizeMuseName(name) || "sem-nome"}`;
+}
+
+export interface RegisterMuseInput {
+  name: string;
+  role: string;
+  description: string;
+  tools: string[];
+  color: Muse["color"];
+}
+
+/**
+ * Auto-registro de um Muse (ferramenta `register_muse` do MCP).
+ *
+ * O Muse se registra sozinho e nasce PENDENTE (`approved: false`): sem
+ * aprovação do Hyago ele não vê salas nem posta. Se já existe um Muse
+ * com o mesmo nome (ex.: o perfil de exemplo do seed), o registro ADOTA
+ * aquele perfil — vira o Muse real, sem criar duplicata — e mantém a
+ * aprovação que ele já tinha. O perfil é do Muse: nome, função,
+ * descrição, ferramentas e cor só mudam por aqui, nunca pelo painel.
+ *
+ * Em modo demo NÃO persiste: o servidor é serverless e cada requisição
+ * é independente — o objeto é devolvido para quem chamou aplicar no
+ * estado local, e some na próxima requisição. A persistência real exige
+ * o Firebase configurado.
+ */
+export async function registerMuseLive(
+  input: RegisterMuseInput,
+): Promise<Muse> {
+  const now = new Date().toISOString();
+  const profile: Omit<RegisterMuseInput, "name"> & { name: string } = {
+    name: input.name.trim(),
+    role: input.role.trim(),
+    description: input.description.trim(),
+    tools: input.tools.map((t) => t.trim()).filter(Boolean),
+    color: input.color,
+  };
+  if (!isLiveMode) {
+    const existing = seedData.muses.find(
+      (m) => normalizeMuseName(m.name) === normalizeMuseName(profile.name),
+    );
+    if (existing) {
+      return {
+        ...existing,
+        ...profile,
+        isExample: false,
+        lastSeenAt: now,
+      };
+    }
+    return {
+      id: slugMuseId(profile.name),
+      ...profile,
+      status: "dormindo",
+      statusLabel: "Dormindo",
+      approved: false,
+      lastSeenAt: now,
+      createdAt: now,
+    };
+  }
+  const db = getAdminDb();
+  if (!db) {
+    throw new Error("Firebase não configurado");
+  }
+  const all = await listCollection<Muse>("muses");
+  const existing = all.find(
+    (m) => normalizeMuseName(m.name) === normalizeMuseName(profile.name),
+  );
+  if (existing) {
+    const patch: Partial<Omit<Muse, "id">> = {
+      ...profile,
+      isExample: false,
+      lastSeenAt: now,
+    };
+    await db.collection("muses").doc(existing.id).set(patch, { merge: true });
+    const updated = await db.collection("muses").doc(existing.id).get();
+    return withId<Muse>(existing.id, updated.data() as DocData);
+  }
+  let id = slugMuseId(profile.name);
+  let n = 2;
+  while (all.some((m) => m.id === id)) {
+    id = `${slugMuseId(profile.name)}-${n++}`;
+  }
+  const created: Muse = {
+    id,
+    ...profile,
+    status: "dormindo",
+    statusLabel: "Dormindo",
+    approved: false,
+    lastSeenAt: now,
+    createdAt: now,
+  };
+  const { id: _id, ...data } = created;
+  await db.collection("muses").doc(id).set(data);
+  return created;
+}
+
+/**
+ * Sinal de vida de um Muse (ferramenta `update_status` do MCP).
+ * Atualiza o status informado por ele, o texto livre e o `lastSeenAt`.
+ * O Muse usa isso como heartbeat: sem sinal por 5 minutos o status
+ * exibido vira "Dormindo" (ver `lib/muse-status.ts`).
+ *
+ * Em modo demo NÃO persiste (serverless, cada requisição é independente):
+ * devolve só os campos atualizados para quem chamou aplicar no estado
+ * local. A persistência real exige o Firebase configurado.
+ */
+export async function updateMuseStatusLive(
+  id: string,
+  status: MuseStatus,
+  statusText?: string,
+): Promise<Muse | null> {
+  const now = new Date().toISOString();
+  const statusLabel = MUSE_STATUS_LABEL[status];
+  if (!isLiveMode) {
+    return {
+      id,
+      status,
+      statusLabel,
+      statusText: statusText?.trim() || undefined,
+      lastSeenAt: now,
+    } as Muse;
+  }
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("muses").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  const patch: Partial<Omit<Muse, "id">> = {
+    status,
+    statusLabel,
+    lastSeenAt: now,
+  };
+  if (statusText !== undefined) {
+    patch.statusText = statusText.trim() || undefined;
+  }
+  await ref.set(patch, { merge: true });
+  const updated = await ref.get();
+  return withId<Muse>(id, updated.data() as DocData);
+}
+
 /** Insere uma mensagem. Em modo demo, devolve o objeto sem persistir. */
 export async function insertMessageLive(
   msg: Omit<ChatMessage, "id" | "createdAt"> & { createdAt?: string },
@@ -172,24 +341,11 @@ const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
   dormindo: "Dormindo",
 };
 
-/** Insere um Muse. Em modo demo, devolve o objeto sem persistir. */
-export async function insertMuseLive(
-  muse: Omit<Muse, "id" | "statusLabel"> & { statusLabel?: string },
-): Promise<Muse> {
-  const created: Muse = {
-    ...muse,
-    id: `muse-${Date.now()}`,
-    statusLabel: muse.statusLabel ?? MUSE_STATUS_LABEL[muse.status],
-  };
-  if (!isLiveMode) return created;
-  const db = getAdminDb();
-  if (!db) return created;
-  const { id, ...data } = created;
-  await db.collection("muses").doc(id).set(data);
-  return created;
-}
-
-/** Atualiza um Muse (todos os campos podem mudar). */
+/**
+ * Atualiza um Muse. Usado pelo painel SÓ para aprovar (o Hyago não edita
+ * o perfil do Muse) e pelo MCP para registro/heartbeat.
+ * Se o status mudar sem statusLabel, o rótulo é derivado.
+ */
 export async function updateMuseLive(
   id: string,
   patch: Partial<Omit<Muse, "id">>,

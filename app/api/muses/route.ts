@@ -1,17 +1,17 @@
-// /api/muses — gerenciar os Muses do hub.
-// POST cria, PATCH atualiza, DELETE remove (e tira o Muse das salas).
-// Em modo demonstração devolve o objeto sem persistir;
-// com o Firebase configurado, grava no Firestore.
+// /api/muses — o que o HYAGO pode fazer com um Muse.
+// O Hyago NÃO cria nem edita o perfil de um Muse: o Muse se registra
+// sozinho pelo MCP (`register_muse`) e é dono do próprio perfil
+// (nome, função, descrição, ferramentas, cor e status).
+// Aqui o Hyago só:
+//   PATCH { id, approved: true } — aprova um pedido de conexão pendente
+//   DELETE { id } — remove/revoga um Muse (e tira ele das salas)
+// POST não existe mais: criar Muse à mão era cosmético — sem conexão
+// real pelo MCP, o perfil nunca teria status de verdade.
+// Em modo demonstração devolve o objeto sem persistir (serverless: cada
+// requisição é independente); com o Firebase configurado, grava no
+// Firestore.
 
-import {
-  deleteMuseLive,
-  insertMuseLive,
-  updateMuseLive,
-} from "@/lib/data";
-import type { Muse, MuseStatus } from "@/lib/types";
-
-const MUSE_COLORS: Muse["color"][] = ["rosa", "azul", "cinza"];
-const MUSE_STATUSES: MuseStatus[] = ["trabalhando", "processando", "dormindo"];
+import { deleteMuseLive, updateMuseLive } from "@/lib/data";
 
 type Body = Record<string, unknown> | null;
 
@@ -19,41 +19,14 @@ async function readBody(req: Request): Promise<Body> {
   return (await req.json().catch(() => null)) as Body;
 }
 
-function asStringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === "string")
-    : [];
-}
-
-function asColor(value: unknown): Muse["color"] {
-  return typeof value === "string" &&
-    (MUSE_COLORS as string[]).includes(value)
-    ? (value as Muse["color"])
-    : "cinza";
-}
-
-function asStatus(value: unknown): MuseStatus {
-  return typeof value === "string" &&
-    (MUSE_STATUSES as string[]).includes(value)
-    ? (value as MuseStatus)
-    : "dormindo";
-}
-
-export async function POST(req: Request) {
-  const body = await readBody(req);
-  if (!body || typeof body.name !== "string" || !body.name.trim()) {
-    return Response.json({ error: "name é obrigatório" }, { status: 400 });
-  }
-  const created = await insertMuseLive({
-    name: body.name.trim(),
-    role: typeof body.role === "string" ? body.role.trim() : "",
-    color: asColor(body.color),
-    status: asStatus(body.status),
-    tools: asStringArray(body.tools).map((t) => t.trim()).filter(Boolean),
-    description:
-      typeof body.description === "string" ? body.description.trim() : "",
-  });
-  return Response.json(created, { status: 201 });
+export async function POST() {
+  return Response.json(
+    {
+      error:
+        "Muses não são criados manualmente. O Muse se registra sozinho pelo MCP em /api/mcp (ferramenta register_muse) e aguarda aprovação do Hyago.",
+    },
+    { status: 410 },
+  );
 }
 
 export async function PATCH(req: Request) {
@@ -61,23 +34,19 @@ export async function PATCH(req: Request) {
   if (!body || typeof body.id !== "string" || !body.id.trim()) {
     return Response.json({ error: "id é obrigatório" }, { status: 400 });
   }
-  const patch: Partial<Omit<Muse, "id">> = {};
-  if (typeof body.name === "string" && body.name.trim()) {
-    patch.name = body.name.trim();
+  // Só aprovar. O resto do perfil (nome, função, ferramentas, cor,
+  // status) é do Muse e só muda por ele, via `register_muse` e
+  // `update_status` do MCP. Recusar = remover (DELETE).
+  if (body.approved !== true) {
+    return Response.json(
+      {
+        error:
+          "PATCH só aprova um Muse (approved: true). Para recusar, remova com DELETE. O perfil do Muse só muda por ele, via MCP.",
+      },
+      { status: 400 },
+    );
   }
-  if (typeof body.role === "string") patch.role = body.role.trim();
-  if (typeof body.description === "string") {
-    patch.description = body.description.trim();
-  }
-  if (body.color !== undefined) patch.color = asColor(body.color);
-  if (body.status !== undefined) patch.status = asStatus(body.status);
-  if (body.tools !== undefined) {
-    patch.tools = asStringArray(body.tools).map((t) => t.trim()).filter(Boolean);
-  }
-  if (body.isExample !== undefined) {
-    patch.isExample = body.isExample === true;
-  }
-  const updated = await updateMuseLive(body.id, patch);
+  const updated = await updateMuseLive(body.id, { approved: true });
   if (!updated) {
     return Response.json({ error: "Muse não encontrado" }, { status: 404 });
   }

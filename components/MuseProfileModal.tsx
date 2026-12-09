@@ -1,9 +1,12 @@
 // Perfil de um Muse: quem ele é, as ferramentas que consegue usar,
 // o que já fez, e o botão para conversar individualmente (sala DM).
+// O status exibido é derivado do último sinal do Muse; o perfil é dele
+// — o Hyago nunca edita nada aqui, só aprova ou remove no gerenciar.
 
 "use client";
 
 import type { ChatMessage, Muse, Task } from "@/lib/types";
+import { timeAgo } from "@/lib/muse-status";
 import Avatar from "./Avatar";
 import { STATUS_DOT } from "./Sidebar";
 
@@ -53,6 +56,13 @@ export default function MuseProfileModal({
                   className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[muse.status]}`}
                 />
                 {muse.statusLabel}
+                {muse.statusText ? ` — ${muse.statusText}` : ""}
+              </p>
+              <p className="mt-0.5 text-[11px] text-gray-400">
+                Último sinal:{" "}
+                {muse.lastSeenAt
+                  ? timeAgo(muse.lastSeenAt)
+                  : "nunca — aguardando o Muse se conectar"}
               </p>
             </div>
           </div>

@@ -5,7 +5,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import type {
@@ -13,11 +13,11 @@ import type {
   ChatMessage,
   HubData,
   Muse,
-  MuseStatus,
   Room,
   Rule,
   Task,
 } from "@/lib/types";
+import { displayStatus } from "@/lib/muse-status";
 import {
   getDb,
   getFirebaseAuth,
@@ -29,15 +29,35 @@ import Sidebar from "./Sidebar";
 import ChatArea, { type SendOptions } from "./ChatArea";
 import MediaLibrary from "./MediaLibrary";
 import MuseProfileModal from "./MuseProfileModal";
-import ManageMusesModal, { type MuseInput } from "./ManageMusesModal";
+import ManageMusesModal from "./ManageMusesModal";
 import RoomPermissionsModal from "./RoomPermissionsModal";
 import RulesPanel from "./RulesPanel";
 
-const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
-  trabalhando: "Trabalhando",
-  processando: "Processando",
-  dormindo: "Dormindo",
-};
+/** Chama uma ferramenta do MCP do próprio hub (JSON-RPC). */
+async function callMcpTool(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: `ui-${Date.now()}`,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const json = (await res.json()) as {
+    result?: { content?: { text?: string }[]; isError?: boolean };
+    error?: { message?: string };
+  };
+  if (json.error) throw new Error(json.error.message ?? "Erro no MCP");
+  const text = json.result?.content?.[0]?.text;
+  if (!text) throw new Error("Resposta do MCP sem conteúdo");
+  if (text.startsWith("Erro:")) throw new Error(text);
+  return JSON.parse(text) as Record<string, unknown>;
+}
 
 /** Regra 5 do esboço: mensagem com @muse só é vista pelo destinatário. */
 function canSee(msg: ChatMessage, persona: string): boolean {
@@ -66,6 +86,28 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [userName, setUserName] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  /** Id do Muse de teste da simulação (só em modo demonstração). */
+  const [simulatedMuseId, setSimulatedMuseId] = useState<string | null>(null);
+  const simBeat = useRef(0);
+
+  // "Agora" para o status derivado: sem sinal por 5 minutos o Muse
+  // aparece como Dormindo. O tick faz a tela atualizar sozinha.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Muses APROVADOS, com o status DERIVADO (sinal de vida): é o que a
+  // sidebar, o chat, as permissões e os perfis mostram. Um Muse pendente
+  // não aparece no time até o Hyago aprovar — só no painel de gerenciar.
+  const displayMuses = useMemo(
+    () =>
+      muses
+        .filter((m) => m.approved)
+        .map((m) => ({ ...m, ...displayStatus(m, now) })),
+    [muses, now],
+  );
 
   // Login com Google (só quando o Firebase está configurado).
   useEffect(() => {
@@ -160,37 +202,77 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     }).catch(() => {});
   }
 
-  async function handleCreateMuse(input: MuseInput) {
-    const muse: Muse = {
-      id: `muse-${Date.now()}`,
-      ...input,
-      statusLabel: MUSE_STATUS_LABEL[input.status],
-    };
-    setMuses((prev) => [...prev, muse]);
-    fetch("/api/muses", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    }).catch(() => {});
-  }
-
-  async function handleUpdateMuse(
-    id: string,
-    patch: Partial<Omit<Muse, "id">>,
-  ) {
-    const withLabel: Partial<Omit<Muse, "id">> = { ...patch };
-    if (patch.status && !patch.statusLabel) {
-      withLabel.statusLabel = MUSE_STATUS_LABEL[patch.status];
-    }
+  /** Aprova um pedido de conexão pendente. O perfil continua sendo do Muse. */
+  async function handleApproveMuse(id: string) {
     setMuses((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, ...withLabel } : m)),
+      prev.map((m) => (m.id === id ? { ...m, approved: true } : m)),
     );
     fetch("/api/muses", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, ...withLabel }),
+      body: JSON.stringify({ id, approved: true }),
     }).catch(() => {});
   }
+
+  /**
+   * Simulação (só em modo demonstração): registra um Muse de teste pelo
+   * MCP de verdade (`register_muse`), para o Hyago ver o fluxo completo
+   * — pendente → aprovar → ativo, com o status atualizando sozinho.
+   * Em modo demo o servidor não persiste nada (serverless): o objeto
+   * devolvido pelo MCP é aplicado no estado local e some ao recarregar.
+   */
+  async function handleSimulateMuse() {
+    if (simulatedMuseId) return;
+    try {
+      const created = await callMcpTool("register_muse", {
+        name: "Teste",
+        role: "Muse de teste (simulação)",
+        description:
+          "Muse de teste criado pela simulação do painel, para mostrar o fluxo de conexão do hub.",
+        tools: ["Responder no hub", "Enviar status"],
+        color: "cinza",
+      });
+      const id = String(created.id ?? "");
+      if (!id) return;
+      setMuses((prev) => {
+        const muse = created as unknown as Muse;
+        return prev.some((m) => m.id === id)
+          ? prev.map((m) => (m.id === id ? { ...m, ...muse } : m))
+          : [...prev, muse];
+      });
+      setSimulatedMuseId(id);
+    } catch {
+      // Sem MCP a simulação não acontece; o painel continua funcionando.
+    }
+  }
+
+  // Heartbeat da simulação: a cada 20 s o Muse de teste chama
+  // `update_status` pelo MCP, e o status dele atualiza sozinho na tela.
+  // Para quando o Muse de teste for removido.
+  useEffect(() => {
+    if (!simulatedMuseId) return;
+    const timer = setInterval(() => {
+      simBeat.current += 1;
+      const status =
+        simBeat.current % 2 === 0 ? "trabalhando" : "processando";
+      callMcpTool("update_status", {
+        museId: simulatedMuseId,
+        status,
+        statusText: "Simulação ativa — sinal de vida",
+      })
+        .then((updated) => {
+          setMuses((prev) =>
+            prev.map((m) =>
+              m.id === simulatedMuseId
+                ? { ...m, ...(updated as unknown as Partial<Muse>) }
+                : m,
+            ),
+          );
+        })
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [simulatedMuseId]);
 
   async function handleDeleteMuse(id: string) {
     setMuses((prev) => prev.filter((m) => m.id !== id));
@@ -202,6 +284,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     );
     if (profileMuse?.id === id) setProfileMuse(null);
     if (persona === id) setPersona("hyago");
+    if (simulatedMuseId === id) setSimulatedMuseId(null);
     fetch("/api/muses", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -366,7 +449,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     }).catch(() => {});
 
     // Caixa de entrada: pedido com arquivo é dividido em tarefas por função.
-    // Só cria tarefa para os Muses que ainda existem no hub.
+    // Só cria tarefa para os Muses APROVADOS que ainda existem no hub.
     if (assetId) {
       const assetName =
         assets.find((a) => a.id === assetId)?.name ?? "o arquivo";
@@ -374,7 +457,9 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         { id: "teo", title: `Preparar e revisar ${assetName}` },
         { id: "lu", title: `Postar ${assetName} no Instagram @reithomato` },
         { id: "midia", title: `Gerar versão curta de ${assetName}` },
-      ].filter((t) => muses.some((m) => m.id === t.id));
+      ].filter((t) =>
+        muses.some((m) => m.id === t.id && m.approved),
+      );
       const created = splitTargets.map((t, i) => ({
         title: t.title,
         roomId,
@@ -417,7 +502,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     <div className="app-viewport flex w-full overflow-clip bg-gray-50 text-gray-900">
       <Sidebar
         rooms={visibleRooms}
-        muses={muses}
+        muses={displayMuses}
         tasks={tasks}
         currentRoomId={currentRoomId}
         view={view}
@@ -442,7 +527,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
             room={currentRoom}
             rooms={visibleRooms}
             messages={roomMessages}
-            muses={muses}
+            muses={displayMuses}
             assets={assets}
             persona={persona}
             mode={initialData.mode}
@@ -472,15 +557,18 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       <ManageMusesModal
         open={manageMusesOpen}
         muses={muses}
+        now={now}
+        mode={initialData.mode}
         onClose={() => setManageMusesOpen(false)}
-        onCreate={handleCreateMuse}
-        onUpdate={handleUpdateMuse}
+        onApprove={handleApproveMuse}
         onDelete={handleDeleteMuse}
+        onSimulate={handleSimulateMuse}
+        simulationActive={simulatedMuseId !== null}
       />
       <RoomPermissionsModal
         open={permissionsOpen}
         room={currentRoom}
-        muses={muses}
+        muses={displayMuses}
         onClose={() => setPermissionsOpen(false)}
         onSave={handleUpdateRoomMembers}
       />

@@ -1,0 +1,40 @@
+// POST /api/messages — envia uma mensagem numa sala.
+// Em modo demonstração devolve a mensagem criada sem persistir;
+// com o Firebase configurado, grava no Firestore.
+
+import { insertMessageLive } from "@/lib/data";
+import type { ChatMessage } from "@/lib/types";
+
+export async function POST(req: Request) {
+  const body = (await req.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!body || typeof body.content !== "string" || !body.content.trim()) {
+    return Response.json({ error: "content é obrigatório" }, { status: 400 });
+  }
+  if (typeof body.roomId !== "string" || typeof body.authorId !== "string") {
+    return Response.json(
+      { error: "roomId e authorId são obrigatórios" },
+      { status: 400 },
+    );
+  }
+  const mentions = Array.isArray(body.mentions)
+    ? body.mentions.filter((m): m is string => typeof m === "string")
+    : [];
+  const visibleTo: ChatMessage["visibleTo"] = Array.isArray(body.visibleTo)
+    ? body.visibleTo.filter((m): m is string => typeof m === "string")
+    : "all";
+  const created = await insertMessageLive({
+    roomId: body.roomId,
+    authorType: body.authorId === "hyago" ? "hyago" : "muse",
+    authorId: body.authorId,
+    authorName:
+      typeof body.authorName === "string" ? body.authorName : body.authorId,
+    content: body.content,
+    mentions,
+    visibleTo,
+    assetId: typeof body.assetId === "string" ? body.assetId : undefined,
+  });
+  return Response.json(created, { status: 201 });
+}

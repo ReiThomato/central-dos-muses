@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Regras do Cloud Firestore da Central dos Muses.
+// A regra de visibilidade (@muse só é visto pelo destinatário) é aplicada
+// no código do app (campo `visibleTo` da mensagem) e no MCP — as regras
+// do Firestore não conseguem expressar essa lógica sozinhas, então aqui
+// o acesso é por autenticação; o filtro fino acontece na aplicação.
+//
+// Para endurecer depois: restrinja a leitura de `messages` às salas das
+// quais o usuário é membro (coleção `roomMembers`).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Catálogo de Muses e regras: leitura pública, escrita só pelo servidor.
+    match /muses/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /rules/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Salas, membros, mensagens, arquivos e tarefas: só quem entrou.
+    match /rooms/{id} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if false;
+    }
+    match /roomMembers/{id} {
+      allow read, write: if isSignedIn();
+    }
+    match /messages/{id} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if false;
+    }
+    match /assets/{id} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if false;
+    }
+    match /tasks/{id} {
+      allow read, create, update: if isSignedIn();
+      allow delete: if false;
+    }
+  }
+}

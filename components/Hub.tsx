@@ -66,14 +66,33 @@ function canSee(msg: ChatMessage, persona: string): boolean {
   return msg.visibleTo.includes(persona);
 }
 
+/** Renova o cookie de sessão com um ID token novo do usuário logado. */
+async function refreshSession(): Promise<boolean> {
+  try {
+    const user = getFirebaseAuth()?.currentUser;
+    if (!user) return false;
+    const idToken = await user.getIdToken(true);
+    const res = await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Chamadas à API do próprio hub com o ID token do dono. O cookie de
- * sessão vai junto sozinho (mesma origem). Em 401/403 a sessão não vale
- * mais: recarrega para a tela de login.
+ * sessão vai junto sozinho (mesma origem). Em 401, o ID token expirou
+ * (1h): renova a sessão e tenta de novo uma vez; se continuar negado,
+ * recarrega para a tela de login. Em 403, recarrega direto.
  */
 async function apiFetch(
   path: string,
   init: RequestInit = {},
+  retried = false,
 ): Promise<Response> {
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined),
@@ -85,6 +104,11 @@ async function apiFetch(
     // Sem usuário logado: a chamada segue só com o cookie de sessão.
   }
   const res = await fetch(path, { ...init, headers });
+  if (res.status === 401 && !retried) {
+    if (await refreshSession()) {
+      return apiFetch(path, init, true);
+    }
+  }
   if (res.status === 401 || res.status === 403) {
     window.location.reload();
     throw new Error("Não autenticado");
@@ -143,6 +167,15 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     return onAuthStateChanged(auth, (u) => {
       setUserName(u ? (u.displayName ?? u.email ?? "Você") : null);
     });
+  }, []);
+
+  // O cookie de sessão vale 1h (a validade do ID token): renova sozinho
+  // a cada 45 min enquanto o hub estiver aberto.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      refreshSession().catch(() => {});
+    }, 45 * 60 * 1000);
+    return () => clearInterval(timer);
   }, []);
 
   // Tempo real: escuta as mensagens da sala aberta no Firestore.

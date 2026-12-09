@@ -5,12 +5,37 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import { getFirebaseAuth, signInWithGoogle, signOut } from "@/lib/firebase";
 
 export default function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const autoTried = useRef(false);
+
+  // Quem já entrou antes continua logado no Google no navegador: tenta
+  // refazer a sessão sozinho, sem pedir o botão de novo.
+  useEffect(() => {
+    const auth = getFirebaseAuth();
+    if (!auth) return;
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user || autoTried.current) return;
+      autoTried.current = true;
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken }),
+        });
+        if (res.ok) window.location.reload();
+      } catch {
+        // Fica na tela de login com o botão.
+      }
+    });
+    return unsub;
+  }, []);
 
   async function handleLogin() {
     setError(null);

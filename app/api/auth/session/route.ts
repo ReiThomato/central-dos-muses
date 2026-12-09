@@ -1,10 +1,11 @@
-// POST /api/auth/session — troca um ID token do Firebase Auth por um
-// cookie de sessão do dono (5 dias). Só a conta do dono consegue criar
-// a sessão; qualquer outra conta recebe 401.
+// POST /api/auth/session — troca um ID token do Firebase Auth pelo
+// cookie de sessão do dono (1h, a validade do ID token). O cookie guarda
+// o próprio ID token; o servidor o verifica a cada requisição com as
+// chaves públicas do Google. Só a conta do dono consegue criar a sessão;
+// qualquer outra conta recebe 401.
 
 import { NextResponse } from "next/server";
 import {
-  createOwnerSessionCookie,
   SESSION_COOKIE_MAX_AGE,
   SESSION_COOKIE_NAME,
   verifyOwnerIdToken,
@@ -27,15 +28,8 @@ export async function POST(req: Request) {
   if (!owner) {
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   }
-  const sessionCookie = await createOwnerSessionCookie(idToken);
-  if (!sessionCookie) {
-    return NextResponse.json(
-      { error: "Não foi possível criar a sessão" },
-      { status: 401 },
-    );
-  }
   const res = NextResponse.json({ ok: true, email: owner.email });
-  res.cookies.set(SESSION_COOKIE_NAME, sessionCookie, {
+  res.cookies.set(SESSION_COOKIE_NAME, idToken, {
     httpOnly: true,
     secure: true,
     sameSite: "lax",

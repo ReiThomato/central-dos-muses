@@ -1,17 +1,27 @@
 // Autenticação do dono da Central dos Muses (servidor).
 // "server-only" — NUNCA importe este arquivo em componentes do navegador.
 // O hub é pessoal: só a conta Google do dono entra no site, e só o dono
-// chama as rotas de API. Falhe fechado: sem Admin configurado, sem lista
-// de donos ou sem credencial válida, tudo é negado.
+// chama as rotas de API. Falhe fechado: sem lista de donos, sem ID do
+// projeto ou sem credencial válida, tudo é negado.
+//
+// POR QUE SEM firebase-admin/auth: o Admin Auth não carrega no runtime da
+// Vercel — o jwks-rsa faz require() do jose (ESM) e o runtime devolve
+// ERR_REQUIRE_ESM, nas versões 22 e 26 do Node. A verificação aqui é
+// feita direto com o jose (ESM, empacotado pelo Turbopack) e as chaves
+// públicas do Google (JWKS). O cookie de sessão guarda o próprio ID token
+// do Firebase (válido por 1h); o cliente renova sozinho antes de expirar.
 
 import "server-only";
 import { cookies } from "next/headers";
-import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
-import { getAdminApp } from "./firebase-admin";
+import {
+  createRemoteJWKSet,
+  jwtVerify,
+  type JWTPayload,
+} from "jose";
 
 export const SESSION_COOKIE_NAME = "cdm_session";
-/** Duração do cookie de sessão: 5 dias (em segundos). */
-export const SESSION_COOKIE_MAX_AGE = 5 * 24 * 60 * 60;
+/** Duração do cookie de sessão: 1h — a validade do ID token. */
+export const SESSION_COOKIE_MAX_AGE = 3600;
 
 export type OwnerSession = { uid: string; email: string };
 
@@ -24,26 +34,47 @@ export function getOwnerEmails(): string[] {
     .filter(Boolean);
 }
 
-function isOwnerEmail(email: string | undefined | null): boolean {
-  if (!email) return false;
-  return getOwnerEmails().includes(email.toLowerCase());
+function getProjectId(): string {
+  return (
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ??
+    process.env.FIREBASE_PROJECT_ID ??
+    ""
+  );
 }
 
-function toSession(decoded: DecodedIdToken): OwnerSession | null {
-  if (!isOwnerEmail(decoded.email)) return null;
-  return { uid: decoded.uid, email: decoded.email ?? "" };
-}
+/** Chaves públicas do Google para ID tokens do Firebase (com cache). */
+const jwks = createRemoteJWKSet(
+  new URL(
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+  ),
+);
 
-async function verifyIdTokenRaw(
-  idToken: string,
-): Promise<DecodedIdToken | null> {
-  const app = getAdminApp();
-  if (!app) return null;
+/**
+ * Verifica a assinatura e as claims de um ID token do Firebase Auth.
+ * Devolve o payload ou null (assinatura inválida, expirado, emissor ou
+ * público errado).
+ */
+async function verifyIdToken(idToken: string): Promise<JWTPayload | null> {
+  const projectId = getProjectId();
+  if (!projectId) return null;
   try {
-    return await getAuth(app).verifyIdToken(idToken);
+    const { payload } = await jwtVerify(idToken, jwks, {
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+    });
+    return payload;
   } catch {
     return null;
   }
+}
+
+function toSession(payload: JWTPayload): OwnerSession | null {
+  const email =
+    typeof payload.email === "string" ? payload.email : null;
+  const uid = typeof payload.sub === "string" ? payload.sub : "";
+  if (!email || !uid) return null;
+  if (!getOwnerEmails().includes(email.toLowerCase())) return null;
+  return { uid, email };
 }
 
 /**
@@ -54,42 +85,15 @@ export async function verifyOwnerIdToken(
   idToken: string,
 ): Promise<OwnerSession | null> {
   if (getOwnerEmails().length === 0) return null;
-  const decoded = await verifyIdTokenRaw(idToken);
-  if (!decoded) return null;
-  return toSession(decoded);
-}
-
-/** Cria um cookie de sessão do Firebase (5 dias) para um ID token válido. */
-export async function createOwnerSessionCookie(
-  idToken: string,
-): Promise<string | null> {
-  const app = getAdminApp();
-  if (!app) return null;
-  try {
-    return await getAuth(app).createSessionCookie(idToken, {
-      expiresIn: SESSION_COOKIE_MAX_AGE * 1000,
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function verifySessionCookieValue(
-  value: string,
-): Promise<OwnerSession | null> {
-  const app = getAdminApp();
-  if (!app || getOwnerEmails().length === 0) return null;
-  try {
-    const decoded = await getAuth(app).verifySessionCookie(value, true);
-    return toSession(decoded);
-  } catch {
-    return null;
-  }
+  const payload = await verifyIdToken(idToken);
+  if (!payload) return null;
+  return toSession(payload);
 }
 
 /**
  * Lê o cookie de sessão da requisição (Server Components / Route Handlers)
- * e verifica se é do dono. Devolve a sessão ou null.
+ * e verifica se é do dono. O cookie guarda o ID token do Firebase.
+ * Devolve a sessão ou null.
  */
 export async function getOwnerSession(): Promise<OwnerSession | null> {
   let value: string | undefined;
@@ -99,7 +103,7 @@ export async function getOwnerSession(): Promise<OwnerSession | null> {
     return null;
   }
   if (!value) return null;
-  return verifySessionCookieValue(value);
+  return verifyOwnerIdToken(value);
 }
 
 export type AuthResult =
@@ -134,30 +138,23 @@ export async function requireOwner(req: Request): Promise<AuthResult> {
     SESSION_COOKIE_NAME,
   );
   if (cookieValue) {
-    const app = getAdminApp();
-    if (app) {
-      try {
-        const decoded = await getAuth(app).verifySessionCookie(
-          cookieValue,
-          true,
-        );
-        const session = toSession(decoded);
-        if (session) return { ok: true, session };
-        // Cookie válido, mas não é do dono.
-        return { ok: false, status: 403 };
-      } catch {
-        // Cookie inválido/expirado: tenta o Bearer abaixo.
-      }
+    const payload = await verifyIdToken(cookieValue);
+    if (payload) {
+      const session = toSession(payload);
+      if (session) return { ok: true, session };
+      // Token válido, mas não é do dono.
+      return { ok: false, status: 403 };
     }
+    // Cookie inválido/expirado: tenta o Bearer abaixo.
   }
 
   // 2. Bearer ID token.
   const authHeader = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
   if (!match) return { ok: false, status: 401 };
-  const decoded = await verifyIdTokenRaw(match[1]);
-  if (!decoded) return { ok: false, status: 401 };
-  const session = toSession(decoded);
+  const payload = await verifyIdToken(match[1]);
+  if (!payload) return { ok: false, status: 401 };
+  const session = toSession(payload);
   if (!session) return { ok: false, status: 403 };
   return { ok: true, session };
 }

@@ -16,6 +16,7 @@ import type {
   ChatMessage,
   HubData,
   Muse,
+  MuseStatus,
   Room,
   RoomMember,
   Rule,
@@ -163,4 +164,132 @@ export async function insertTaskLive(
   const { id, ...data } = created;
   await db.collection("tasks").doc(id).set(data);
   return created;
+}
+
+const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
+  trabalhando: "Trabalhando",
+  processando: "Processando",
+  dormindo: "Dormindo",
+};
+
+/** Insere um Muse. Em modo demo, devolve o objeto sem persistir. */
+export async function insertMuseLive(
+  muse: Omit<Muse, "id" | "statusLabel"> & { statusLabel?: string },
+): Promise<Muse> {
+  const created: Muse = {
+    ...muse,
+    id: `muse-${Date.now()}`,
+    statusLabel: muse.statusLabel ?? MUSE_STATUS_LABEL[muse.status],
+  };
+  if (!isLiveMode) return created;
+  const db = getAdminDb();
+  if (!db) return created;
+  const { id, ...data } = created;
+  await db.collection("muses").doc(id).set(data);
+  return created;
+}
+
+/** Atualiza um Muse (todos os campos podem mudar). */
+export async function updateMuseLive(
+  id: string,
+  patch: Partial<Omit<Muse, "id">>,
+): Promise<Muse | null> {
+  if (!isLiveMode) return { id, ...patch } as Muse;
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("muses").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  const data: Partial<Omit<Muse, "id">> = { ...patch };
+  if (patch.status && !patch.statusLabel) {
+    data.statusLabel = MUSE_STATUS_LABEL[patch.status];
+  }
+  await ref.set(data, { merge: true });
+  const updated = await ref.get();
+  return withId<Muse>(id, updated.data() as DocData);
+}
+
+/**
+ * Remove um Muse e tira o id dele de memberIds de todas as salas
+ * (e dos registros de roomMembers), para ele não continuar vendo nada.
+ */
+export async function deleteMuseLive(id: string): Promise<boolean> {
+  if (!isLiveMode) return true;
+  const db = getAdminDb();
+  if (!db) return false;
+  await db.collection("muses").doc(id).delete();
+  const roomsSnap = await db.collection("rooms").get();
+  const batch = db.batch();
+  roomsSnap.docs.forEach((doc) => {
+    const data = doc.data() as DocData;
+    const memberIds = Array.isArray(data.memberIds)
+      ? (data.memberIds as unknown[]).filter(
+          (m): m is string => typeof m === "string" && m !== id,
+        )
+      : [];
+    if (Array.isArray(data.memberIds) && data.memberIds.includes(id)) {
+      batch.update(doc.ref, { memberIds });
+    }
+  });
+  const membersSnap = await db
+    .collection("roomMembers")
+    .where("museId", "==", id)
+    .get();
+  membersSnap.docs.forEach((doc) => batch.delete(doc.ref));
+  await batch.commit();
+  return true;
+}
+
+/** Insere uma regra. Em modo demo, devolve o objeto sem persistir. */
+export async function insertRuleLive(
+  rule: Omit<Rule, "id">,
+): Promise<Rule> {
+  const created: Rule = { ...rule, id: `rule-${Date.now()}` };
+  if (!isLiveMode) return created;
+  const db = getAdminDb();
+  if (!db) return created;
+  const { id, ...data } = created;
+  await db.collection("rules").doc(id).set(data);
+  return created;
+}
+
+/** Atualiza uma regra (texto e/ou tipo pode/não pode). */
+export async function updateRuleLive(
+  id: string,
+  patch: Partial<Omit<Rule, "id">>,
+): Promise<Rule | null> {
+  if (!isLiveMode) return { id, ...patch } as Rule;
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("rules").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  await ref.set(patch, { merge: true });
+  const updated = await ref.get();
+  return withId<Rule>(id, updated.data() as DocData);
+}
+
+/** Remove uma regra. */
+export async function deleteRuleLive(id: string): Promise<boolean> {
+  if (!isLiveMode) return true;
+  const db = getAdminDb();
+  if (!db) return false;
+  await db.collection("rules").doc(id).delete();
+  return true;
+}
+
+/** Atualiza uma sala (ex.: memberIds nas permissões por sala). */
+export async function updateRoomLive(
+  id: string,
+  patch: Partial<Omit<Room, "id" | "createdAt">>,
+): Promise<Room | null> {
+  if (!isLiveMode) return { id, ...patch } as Room;
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("rooms").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  await ref.set(patch, { merge: true });
+  const updated = await ref.get();
+  return withId<Room>(id, updated.data() as DocData);
 }

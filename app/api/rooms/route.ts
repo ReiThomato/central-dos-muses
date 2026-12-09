@@ -1,6 +1,8 @@
 // POST /api/rooms — cria uma sala (projeto ou DM com um Muse).
+// PATCH /api/rooms — atualiza uma sala (ex.: memberIds nas permissões).
 
-import { insertRoomLive } from "@/lib/data";
+import { insertRoomLive, updateRoomLive } from "@/lib/data";
+import type { Room } from "@/lib/types";
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<
@@ -21,4 +23,31 @@ export async function POST(req: Request) {
     memberIds,
   });
   return Response.json(created, { status: 201 });
+}
+
+export async function PATCH(req: Request) {
+  const body = (await req.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!body || typeof body.id !== "string" || !body.id.trim()) {
+    return Response.json({ error: "id é obrigatório" }, { status: 400 });
+  }
+  const patch: Partial<Omit<Room, "id" | "createdAt">> = {};
+  if (typeof body.name === "string" && body.name.trim()) {
+    patch.name = body.name.trim();
+  }
+  if (Array.isArray(body.memberIds)) {
+    patch.memberIds = body.memberIds.filter(
+      (m): m is string => typeof m === "string",
+    );
+  }
+  if (Object.keys(patch).length === 0) {
+    return Response.json({ error: "nada para atualizar" }, { status: 400 });
+  }
+  const updated = await updateRoomLive(body.id, patch);
+  if (!updated) {
+    return Response.json({ error: "Sala não encontrada" }, { status: 404 });
+  }
+  return Response.json(updated);
 }

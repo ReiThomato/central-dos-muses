@@ -15,6 +15,11 @@ export interface Muse {
   statusLabel: string;
   tools: string[];
   description: string;
+  /**
+   * Perfil de exemplo (não é um Muse real conectado). O Muse de mídia
+   * do seed é um exemplo: a vaga existe, mas ninguém ocupa ela ainda.
+   */
+  isExample?: boolean;
 }
 
 export type RoomType = "geral" | "projeto" | "dm";

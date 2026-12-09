@@ -28,6 +28,7 @@ interface ChatAreaProps {
   onSend: (content: string, opts: SendOptions) => void;
   onOpenProfile: (muse: Muse) => void;
   onOpenRules: () => void;
+  onOpenPermissions: () => void;
   onMenuClick: () => void;
   onPersonaChange: (persona: string) => void;
   onSignIn: () => void;
@@ -54,19 +55,30 @@ function renderContent(content: string) {
   );
 }
 
-function extractMentions(content: string): string[] {
-  const found = [...content.matchAll(/@([\w-]+)/g)].map((m) => m[1].toLowerCase());
-  const map: Record<string, string> = {
-    teo: "teo",
-    lu: "lu",
-    muse: "midia",
-    todos: "todos",
-    status: "status",
-    geral: "geral",
-    "projeto-x": "projeto-x",
-    "projeto-y": "projeto-y",
-  };
-  return [...new Set(found.map((f) => map[f] ?? f))];
+function extractMentions(
+  content: string,
+  muses: Muse[],
+  rooms: Room[],
+): string[] {
+  const found = [...content.matchAll(/@([\w-]+)/g)].map((m) =>
+    m[1].toLowerCase(),
+  );
+  const museByName = new Map(
+    muses.map((m) => [m.name.toLowerCase(), m.id]),
+  );
+  const roomByName = new Map(
+    rooms.map((r) => [r.name.toLowerCase().replace(/\s+/g, "-"), r.id]),
+  );
+  return [
+    ...new Set(
+      found.map(
+        (f) =>
+          museByName.get(f) ??
+          roomByName.get(f) ??
+          (f === "todos" ? "todos" : f === "status" ? "status" : f),
+      ),
+    ),
+  ];
 }
 
 export default function ChatArea({
@@ -82,6 +94,7 @@ export default function ChatArea({
   onSend,
   onOpenProfile,
   onOpenRules,
+  onOpenPermissions,
   onMenuClick,
   onPersonaChange,
   onSignIn,
@@ -136,7 +149,7 @@ export default function ChatArea({
     const finalContent = content || (file ? `/arquivo ${file.name}` : "");
     onSend(finalContent, {
       attachment: file,
-      mentions: extractMentions(finalContent),
+      mentions: extractMentions(finalContent, muses, rooms),
     });
     setText("");
     setFile(null);
@@ -215,6 +228,14 @@ export default function ChatArea({
         >
           Regras
         </button>
+        {room && room.type !== "dm" && (
+          <button
+            onClick={onOpenPermissions}
+            className="rounded-md border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
+          >
+            Permissões
+          </button>
+        )}
       </header>
 
       {authError && (

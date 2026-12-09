@@ -63,6 +63,7 @@ export const seedMuses: Muse[] = [
     ],
     description:
       "Vaga do futuro Muse só de mídia. Quando existir, ele gera vídeos e fotos e deixa tudo na biblioteca do hub.",
+    isExample: true,
   },
 ];
 

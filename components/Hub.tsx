@@ -13,7 +13,9 @@ import type {
   ChatMessage,
   HubData,
   Muse,
+  MuseStatus,
   Room,
+  Rule,
   Task,
 } from "@/lib/types";
 import {
@@ -27,7 +29,15 @@ import Sidebar from "./Sidebar";
 import ChatArea, { type SendOptions } from "./ChatArea";
 import MediaLibrary from "./MediaLibrary";
 import MuseProfileModal from "./MuseProfileModal";
+import ManageMusesModal, { type MuseInput } from "./ManageMusesModal";
+import RoomPermissionsModal from "./RoomPermissionsModal";
 import RulesPanel from "./RulesPanel";
+
+const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
+  trabalhando: "Trabalhando",
+  processando: "Processando",
+  dormindo: "Dormindo",
+};
 
 /** Regra 5 do esboço: mensagem com @muse só é vista pelo destinatário. */
 function canSee(msg: ChatMessage, persona: string): boolean {
@@ -37,12 +47,12 @@ function canSee(msg: ChatMessage, persona: string): boolean {
 }
 
 export default function Hub({ initialData }: { initialData: HubData }) {
-  const [muses] = useState<Muse[]>(initialData.muses);
+  const [muses, setMuses] = useState<Muse[]>(initialData.muses);
   const [rooms, setRooms] = useState<Room[]>(initialData.rooms);
   const [messages, setMessages] = useState<ChatMessage[]>(initialData.messages);
   const [assets, setAssets] = useState<Asset[]>(initialData.assets);
   const [tasks, setTasks] = useState<Task[]>(initialData.tasks);
-  const [rules] = useState(initialData.rules);
+  const [rules, setRules] = useState<Rule[]>(initialData.rules);
 
   const [currentRoomId, setCurrentRoomId] = useState(
     initialData.rooms[0]?.id ?? "geral",
@@ -52,6 +62,8 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileMuse, setProfileMuse] = useState<Muse | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [manageMusesOpen, setManageMusesOpen] = useState(false);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [userName, setUserName] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -130,12 +142,12 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     if (auth) await signOut(auth);
   }
 
-  async function handleCreateRoom(name: string) {
+  async function handleCreateRoom(name: string, memberIds: string[]) {
     const room: Room = {
       id: `room-${Date.now()}`,
       name,
       type: "projeto",
-      memberIds: muses.map((m) => m.id),
+      memberIds,
       createdAt: new Date().toISOString(),
     };
     setRooms((prev) => [...prev, room]);
@@ -144,7 +156,101 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     fetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, type: "projeto", memberIds: room.memberIds }),
+      body: JSON.stringify({ name, type: "projeto", memberIds }),
+    }).catch(() => {});
+  }
+
+  async function handleCreateMuse(input: MuseInput) {
+    const muse: Muse = {
+      id: `muse-${Date.now()}`,
+      ...input,
+      statusLabel: MUSE_STATUS_LABEL[input.status],
+    };
+    setMuses((prev) => [...prev, muse]);
+    fetch("/api/muses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }).catch(() => {});
+  }
+
+  async function handleUpdateMuse(
+    id: string,
+    patch: Partial<Omit<Muse, "id">>,
+  ) {
+    const withLabel: Partial<Omit<Muse, "id">> = { ...patch };
+    if (patch.status && !patch.statusLabel) {
+      withLabel.statusLabel = MUSE_STATUS_LABEL[patch.status];
+    }
+    setMuses((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, ...withLabel } : m)),
+    );
+    fetch("/api/muses", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, ...withLabel }),
+    }).catch(() => {});
+  }
+
+  async function handleDeleteMuse(id: string) {
+    setMuses((prev) => prev.filter((m) => m.id !== id));
+    setRooms((prev) =>
+      prev.map((r) => ({
+        ...r,
+        memberIds: r.memberIds.filter((m) => m !== id),
+      })),
+    );
+    if (profileMuse?.id === id) setProfileMuse(null);
+    if (persona === id) setPersona("hyago");
+    fetch("/api/muses", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+  }
+
+  async function handleCreateRule(rule: Omit<Rule, "id">) {
+    const created: Rule = { ...rule, id: `rule-${Date.now()}` };
+    setRules((prev) => [...prev, created]);
+    fetch("/api/rules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rule),
+    }).catch(() => {});
+  }
+
+  async function handleUpdateRule(
+    id: string,
+    patch: Partial<Omit<Rule, "id">>,
+  ) {
+    setRules((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    );
+    fetch("/api/rules", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, ...patch }),
+    }).catch(() => {});
+  }
+
+  async function handleDeleteRule(id: string) {
+    setRules((prev) => prev.filter((r) => r.id !== id));
+    fetch("/api/rules", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+  }
+
+  async function handleUpdateRoomMembers(roomId: string, memberIds: string[]) {
+    setRooms((prev) =>
+      prev.map((r) => (r.id === roomId ? { ...r, memberIds } : r)),
+    );
+    setPermissionsOpen(false);
+    fetch("/api/rooms", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: roomId, memberIds }),
     }).catch(() => {});
   }
 
@@ -236,7 +342,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     // Mensagem com um único @muse vira privada para ele.
     const singleMuseMention =
       opts.mentions.length === 1 &&
-      ["teo", "lu", "midia"].includes(opts.mentions[0])
+      muses.some((m) => m.id === opts.mentions[0])
         ? opts.mentions[0]
         : null;
 
@@ -260,55 +366,50 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     }).catch(() => {});
 
     // Caixa de entrada: pedido com arquivo é dividido em tarefas por função.
+    // Só cria tarefa para os Muses que ainda existem no hub.
     if (assetId) {
       const assetName =
         assets.find((a) => a.id === assetId)?.name ?? "o arquivo";
-      const split: Omit<Task, "id" | "createdAt">[] = [
-        {
-          title: `Preparar e revisar ${assetName}`,
-          roomId,
-          assignedTo: "teo",
-          status: "a_fazer",
-        },
-        {
-          title: `Postar ${assetName} no Instagram @reithomato`,
-          roomId,
-          assignedTo: "lu",
-          status: "a_fazer",
-        },
-        {
-          title: `Gerar versão curta de ${assetName}`,
-          roomId,
-          assignedTo: "midia",
-          status: "a_fazer",
-        },
-      ];
-      const created = split.map((t, i) => ({
-        ...t,
+      const splitTargets = [
+        { id: "teo", title: `Preparar e revisar ${assetName}` },
+        { id: "lu", title: `Postar ${assetName} no Instagram @reithomato` },
+        { id: "midia", title: `Gerar versão curta de ${assetName}` },
+      ].filter((t) => muses.some((m) => m.id === t.id));
+      const created = splitTargets.map((t, i) => ({
+        title: t.title,
+        roomId,
+        assignedTo: t.id,
+        status: "a_fazer" as const,
         id: `t-${Date.now()}-${i}`,
         createdAt: new Date().toISOString(),
       }));
-      setTasks((prev) => [...prev, ...created]);
-      created.forEach((t) =>
-        fetch("/api/tasks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(t),
-        }).catch(() => {}),
-      );
-      const sys: ChatMessage = {
-        id: `m-sys-${Date.now()}`,
-        roomId,
-        authorType: "sistema",
-        authorId: "sistema",
-        authorName: "Hub",
-        content:
-          "O Hub dividiu este pedido em 3 tarefas: Teo prepara, Lu posta e o Muse de mídia gera a versão curta.",
-        mentions: [],
-        visibleTo: "all",
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, sys]);
+      if (created.length > 0) {
+        setTasks((prev) => [...prev, ...created]);
+        created.forEach((t) =>
+          fetch("/api/tasks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(t),
+          }).catch(() => {}),
+        );
+        const who = created.map(
+          (t) => muses.find((m) => m.id === t.assignedTo)?.name ?? t.assignedTo,
+        );
+        const sys: ChatMessage = {
+          id: `m-sys-${Date.now()}`,
+          roomId,
+          authorType: "sistema",
+          authorId: "sistema",
+          authorName: "Hub",
+          content: `O Hub dividiu este pedido em ${created.length} ${
+            created.length === 1 ? "tarefa" : "tarefas"
+          } (${who.join(", ")}).`,
+          mentions: [],
+          visibleTo: "all",
+          createdAt: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, sys]);
+      }
     }
   }
 
@@ -329,6 +430,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         onCreateRoom={handleCreateRoom}
         onOpenProfile={setProfileMuse}
         onOpenRules={() => setRulesOpen(true)}
+        onManageMuses={() => setManageMusesOpen(true)}
         onChangeView={setView}
       />
 
@@ -349,6 +451,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
             onSend={handleSend}
             onOpenProfile={setProfileMuse}
             onOpenRules={() => setRulesOpen(true)}
+            onOpenPermissions={() => setPermissionsOpen(true)}
             onMenuClick={() => setSidebarOpen(true)}
             onPersonaChange={setPersona}
             onSignIn={handleSignIn}
@@ -366,10 +469,28 @@ export default function Hub({ initialData }: { initialData: HubData }) {
           onStartDM={handleStartDM}
         />
       )}
+      <ManageMusesModal
+        open={manageMusesOpen}
+        muses={muses}
+        onClose={() => setManageMusesOpen(false)}
+        onCreate={handleCreateMuse}
+        onUpdate={handleUpdateMuse}
+        onDelete={handleDeleteMuse}
+      />
+      <RoomPermissionsModal
+        open={permissionsOpen}
+        room={currentRoom}
+        muses={muses}
+        onClose={() => setPermissionsOpen(false)}
+        onSave={handleUpdateRoomMembers}
+      />
       <RulesPanel
         rules={rules}
         open={rulesOpen}
         onClose={() => setRulesOpen(false)}
+        onCreate={handleCreateRule}
+        onUpdate={handleUpdateRule}
+        onDelete={handleDeleteRule}
       />
     </div>
   );

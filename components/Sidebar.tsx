@@ -30,9 +30,10 @@ interface SidebarProps {
   open: boolean;
   onClose: () => void;
   onSelectRoom: (id: string) => void;
-  onCreateRoom: (name: string) => void;
+  onCreateRoom: (name: string, memberIds: string[]) => void;
   onOpenProfile: (muse: Muse) => void;
   onOpenRules: () => void;
+  onManageMuses: () => void;
   onChangeView: (view: "chat" | "biblioteca") => void;
 }
 
@@ -48,17 +49,29 @@ export default function Sidebar({
   onCreateRoom,
   onOpenProfile,
   onOpenRules,
+  onManageMuses,
   onChangeView,
 }: SidebarProps) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newMembers, setNewMembers] = useState<string[]>(
+    muses.map((m) => m.id),
+  );
 
   function submitRoom() {
     const name = newName.trim();
     if (!name) return;
-    onCreateRoom(name);
+    onCreateRoom(name, newMembers);
     setNewName("");
     setCreating(false);
+  }
+
+  function toggleNewMember(museId: string) {
+    setNewMembers((prev) =>
+      prev.includes(museId)
+        ? prev.filter((id) => id !== museId)
+        : [...prev, museId],
+    );
   }
 
   return (
@@ -86,7 +99,10 @@ export default function Sidebar({
               Salas
             </h2>
             <button
-              onClick={() => setCreating((v) => !v)}
+              onClick={() => {
+                setNewMembers(muses.map((m) => m.id));
+                setCreating((v) => !v);
+              }}
               className="rounded-full border border-gray-300 px-2 text-sm leading-6 hover:bg-gray-100"
               title="Criar sala"
             >
@@ -95,20 +111,46 @@ export default function Sidebar({
           </div>
 
           {creating && (
-            <div className="mb-2 flex gap-1 px-1">
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submitRoom()}
-                placeholder="Nome da sala"
-                className="w-full rounded-md border border-gray-300 px-2 py-1 text-sm outline-none focus:border-gray-500"
-              />
-              <button
-                onClick={submitRoom}
-                className="rounded-md bg-gray-900 px-2 text-sm text-white"
-              >
-                Criar
-              </button>
+            <div className="mb-2 space-y-2 px-1">
+              <div className="flex gap-1">
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && submitRoom()}
+                  placeholder="Nome da sala"
+                  className="w-full rounded-md border border-gray-300 px-2 py-1 text-sm outline-none focus:border-gray-500"
+                />
+                <button
+                  onClick={submitRoom}
+                  className="rounded-md bg-gray-900 px-2 text-sm text-white"
+                >
+                  Criar
+                </button>
+              </div>
+              <div>
+                <p className="mb-1 text-[11px] font-medium text-gray-500">
+                  Quem pode entrar nesta sala:
+                </p>
+                <ul className="space-y-0.5">
+                  {muses.map((muse) => (
+                    <li key={muse.id}>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={newMembers.includes(muse.id)}
+                          onChange={() => toggleNewMember(muse.id)}
+                        />
+                        {muse.name}
+                        {muse.isExample && (
+                          <span className="rounded-full bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">
+                            Exemplo
+                          </span>
+                        )}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
 
@@ -149,8 +191,13 @@ export default function Sidebar({
                     />
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">
-                      {muse.name}
+                    <span className="flex items-center gap-1 text-sm font-medium">
+                      <span className="truncate">{muse.name}</span>
+                      {muse.isExample && (
+                        <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Exemplo
+                        </span>
+                      )}
                     </span>
                     <span className="block text-xs text-gray-500">
                       {muse.statusLabel}
@@ -160,6 +207,12 @@ export default function Sidebar({
               </li>
             ))}
           </ul>
+          <button
+            onClick={onManageMuses}
+            className="mt-2 w-full rounded-md border border-gray-300 px-2 py-1.5 text-left text-sm font-medium hover:bg-gray-100"
+          >
+            Gerenciar Muses
+          </button>
 
           <h2 className="mb-1 mt-5 px-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
             Tarefas

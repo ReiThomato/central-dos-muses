@@ -25,7 +25,7 @@ export default function MediaLibrary({ assets }: { assets: Asset[] }) {
   const [selected, setSelected] = useState<Asset | null>(null);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-white">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
       <header className="border-b border-gray-200 px-4 py-3 sm:px-6">
         <h1 className="text-base font-bold">Biblioteca de mídia</h1>
         <p className="text-xs text-gray-500">
@@ -34,7 +34,7 @@ export default function MediaLibrary({ assets }: { assets: Asset[] }) {
         </p>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
         {assets.length === 0 ? (
           <p className="text-sm text-gray-400">
             Nenhum arquivo ainda. Envie um com /arquivo em qualquer sala.

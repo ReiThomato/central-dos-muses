@@ -103,10 +103,16 @@ export default function ChatArea({
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
+  // Rola só a lista de mensagens até o fim. O scrollIntoView anterior
+  // rolava também os ancestrais (o container raiz), o que empurrava o
+  // cabeçalho para cima e o cortava atrás da barra do navegador.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = listRef.current;
+    if (list) {
+      list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
+    }
   }, [messages, room?.id]);
 
   const mentionQuery = useMemo(() => {
@@ -160,17 +166,17 @@ export default function ChatArea({
     : [];
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-white">
-      <header className="flex items-center gap-2 border-b border-gray-200 px-3 py-2.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
+      <header className="flex shrink-0 items-center gap-1.5 border-b border-gray-200 px-2 py-2 sm:gap-2 sm:px-3 sm:py-2.5">
         <button
           onClick={onMenuClick}
-          className="rounded-md px-2 py-1 text-lg leading-none hover:bg-gray-100 md:hidden"
+          className="shrink-0 rounded-md px-2 py-1 text-lg leading-none hover:bg-gray-100 md:hidden"
           aria-label="Abrir menu"
         >
           ☰
         </button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-bold leading-tight">
+          <h1 className="truncate text-sm font-bold leading-tight sm:text-base">
             Hub — {room ? room.name : "sala"}
             {room?.type === "dm" ? " (conversa individual)" : ""}
           </h1>
@@ -224,16 +230,17 @@ export default function ChatArea({
 
         <button
           onClick={onOpenRules}
-          className="rounded-md border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
+          className="shrink-0 whitespace-nowrap rounded-md border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
         >
           Regras
         </button>
         {room && room.type !== "dm" && (
           <button
             onClick={onOpenPermissions}
-            className="rounded-md border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
+            className="shrink-0 whitespace-nowrap rounded-md border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
           >
-            Permissões
+            <span className="hidden min-[420px]:inline">Permissões</span>
+            <span className="min-[420px]:hidden">Perm.</span>
           </button>
         )}
       </header>
@@ -244,7 +251,10 @@ export default function ChatArea({
         </p>
       )}
 
-      <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+      <div
+        ref={listRef}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6"
+      >
         {messages.length === 0 && (
           <p className="text-center text-sm text-gray-400">
             Nenhuma mensagem nesta sala ainda. Diga oi ou mande um arquivo.
@@ -315,7 +325,6 @@ export default function ChatArea({
             );
           })}
         </ul>
-        <div ref={bottomRef} />
       </div>
 
       <div className="border-t border-gray-200 px-3 py-2 sm:px-6">

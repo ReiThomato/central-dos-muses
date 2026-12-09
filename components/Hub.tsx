@@ -414,7 +414,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   }
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-gray-50 text-gray-900">
+    <div className="app-viewport flex w-full overflow-clip bg-gray-50 text-gray-900">
       <Sidebar
         rooms={visibleRooms}
         muses={muses}
@@ -434,7 +434,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         onChangeView={setView}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {view === "biblioteca" ? (
           <MediaLibrary assets={assets} />
         ) : (

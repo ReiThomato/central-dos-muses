@@ -17,7 +17,7 @@ export default function Home() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-screen items-center justify-center text-sm text-gray-500">
+        <div className="app-viewport flex items-center justify-center text-sm text-gray-500">
           Carregando o hub…
         </div>
       }

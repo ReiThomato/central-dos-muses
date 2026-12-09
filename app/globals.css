@@ -15,6 +15,26 @@
 html,
 body {
   height: 100%;
+  /* Sem rolagem da página em si: só as áreas internas rolam. Sem isso,
+     no Chrome mobile a página rola por baixo da barra de endereço e o
+     cabeçalho do chat fica cortado atrás dela. */
+  overscroll-behavior: none;
+}
+
+body {
+  overflow: hidden;
+}
+
+/* Altura da viewport dinâmica: no Chrome mobile o 100vh inclui a área
+   sob a barra de endereço, então um container com h-screen fica mais
+   alto que a área visível e o topo do app é cortado. O 100dvh acompanha
+   a altura visível quando a barra aparece/some; o 100vh fica como
+   fallback para navegadores sem suporte a dvh. O padding-top usa a
+   safe-area para não colar o conteúdo no recorte da tela. */
+.app-viewport {
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 body {

@@ -84,7 +84,11 @@ export async function getInitialData(): Promise<HubData> {
 
 export async function listRoomsLive(): Promise<Room[]> {
   if (!isLiveMode) return seedData.rooms;
-  return listCollection<Room>("rooms");
+  const rooms = await listCollection<Room>("rooms");
+  // Banco vazio (primeira vez): as salas de verdade são as do seed
+  // (Geral, projeto x, projeto y) — igual ao fallback da página.
+  // Sem isso o MCP não enxerga nenhuma sala enquanto ninguém criar uma.
+  return rooms.length ? rooms : seedData.rooms;
 }
 
 export async function listTasksLive(filters?: {
@@ -99,7 +103,9 @@ export async function listTasksLive(filters?: {
     );
   }
   const tasks = await listCollection<Task>("tasks");
-  return tasks.filter(
+  // Banco vazio: cai para o seed (hoje vazio, como na página).
+  const all = tasks.length ? tasks : seedData.tasks;
+  return all.filter(
     (t) =>
       (!filters?.status || t.status === filters.status) &&
       (!filters?.assignedTo || t.assignedTo === filters.assignedTo),
@@ -113,7 +119,10 @@ export async function getAssetLive(assetId: string): Promise<Asset | null> {
   const db = getAdminDb();
   if (!db) return null;
   const doc = await db.collection("assets").doc(assetId).get();
-  if (!doc.exists) return null;
+  if (!doc.exists) {
+    // Banco vazio: cai para o seed (hoje vazio, como na página).
+    return seedData.assets.find((a) => a.id === assetId) ?? null;
+  }
   return withId<Asset>(doc.id, doc.data() as DocData);
 }
 

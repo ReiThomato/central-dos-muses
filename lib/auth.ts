@@ -56,14 +56,24 @@ const jwks = createRemoteJWKSet(
  */
 async function verifyIdToken(idToken: string): Promise<JWTPayload | null> {
   const projectId = getProjectId();
-  if (!projectId) return null;
+  if (!projectId) {
+    // Diagnóstico temporário (remover após resolver o login): sem projectId.
+    console.warn("[auth] verifyIdToken sem projectId");
+    return null;
+  }
   try {
     const { payload } = await jwtVerify(idToken, jwks, {
       issuer: `https://securetoken.google.com/${projectId}`,
       audience: projectId,
     });
     return payload;
-  } catch {
+  } catch (err) {
+    // Diagnóstico temporário (remover após resolver o login): só o tipo
+    // do erro, nunca o token.
+    console.warn(
+      "[auth] jwtVerify falhou:",
+      err instanceof Error ? err.message : String(err),
+    );
     return null;
   }
 }
@@ -72,8 +82,23 @@ function toSession(payload: JWTPayload): OwnerSession | null {
   const email =
     typeof payload.email === "string" ? payload.email : null;
   const uid = typeof payload.sub === "string" ? payload.sub : "";
-  if (!email || !uid) return null;
-  if (!getOwnerEmails().includes(email.toLowerCase())) return null;
+  if (!email || !uid) {
+    // Diagnóstico temporário (remover após resolver o login).
+    console.warn("[auth] toSession sem email ou uid:", {
+      hasEmail: Boolean(email),
+      hasUid: Boolean(uid),
+    });
+    return null;
+  }
+  const owners = getOwnerEmails();
+  if (!owners.includes(email.toLowerCase())) {
+    // Diagnóstico temporário (remover após resolver o login).
+    console.warn("[auth] email fora da lista de donos:", {
+      email,
+      ownerListEmpty: owners.length === 0,
+    });
+    return null;
+  }
   return { uid, email };
 }
 

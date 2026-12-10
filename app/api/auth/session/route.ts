@@ -18,6 +18,8 @@ export async function POST(req: Request) {
   > | null;
   const idToken =
     typeof body?.idToken === "string" ? body.idToken : "";
+  // Diagnóstico temporário (remover após resolver o login).
+  console.warn("[auth/session] POST recebido, token presente:", Boolean(idToken));
   if (!idToken) {
     return NextResponse.json(
       { error: "idToken é obrigatório" },
@@ -26,8 +28,12 @@ export async function POST(req: Request) {
   }
   const owner = await verifyOwnerIdToken(idToken);
   if (!owner) {
+    // Diagnóstico temporário (remover após resolver o login).
+    console.warn("[auth/session] verifyOwnerIdToken retornou null");
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   }
+  // Diagnóstico temporário (remover após resolver o login).
+  console.warn("[auth/session] sessão criada para", owner.email);
   const res = NextResponse.json({ ok: true, email: owner.email });
   res.cookies.set(SESSION_COOKIE_NAME, idToken, {
     httpOnly: true,

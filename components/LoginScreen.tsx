@@ -35,62 +35,141 @@ function loginErrorMessage(err: unknown): string {
   return "Não foi possível entrar com o Google. Tente de novo.";
 }
 
-/** Troca o ID token pela sessão do dono; devolve true se entrou. */
-async function createOwnerSession(idToken: string): Promise<boolean> {
+// TEMPORÁRIO (remover quando o login estiver resolvido): estado visível do
+// fluxo na tela, para diagnosticar onde o login trava sem mensagem de erro.
+type Diag = {
+  redirect: string;
+  usuario: string;
+  sessao: string;
+};
+
+/** Troca o ID token pela sessão do dono; devolve o status HTTP. */
+async function createOwnerSession(idToken: string): Promise<number> {
   const res = await fetch("/api/auth/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ idToken }),
   });
-  return res.ok;
+  return res.status;
 }
 
 export default function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const autoTried = useRef(false);
+  const [diag, setDiag] = useState<Diag>({
+    redirect: "aguardando",
+    usuario: "nenhum",
+    sessao: "não tentada",
+  });
+  const tried = useRef(false);
 
-  // Volta do Google (login por redirect): lê o resultado e cria a sessão.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const result = await getGoogleRedirectResult();
-        if (cancelled || !result) return;
+  // Uma tentativa completa de sessão: primeiro o resultado do redirect
+  // (volta do Google), depois o usuário já logado no navegador.
+  async function attemptSession(origin: string): Promise<boolean> {
+    if (tried.current) return false;
+    tried.current = true;
+    try {
+      const result = await getGoogleRedirectResult();
+      if (result) {
+        setDiag((d) => ({ ...d, redirect: "ok" }));
         const idToken = await result.user.getIdToken();
-        if (await createOwnerSession(idToken)) {
+        setDiag((d) => ({
+          ...d,
+          usuario: result.user.email ?? "sem e-mail",
+          sessao: "criando…",
+        }));
+        const status = await createOwnerSession(idToken);
+        if (status === 200) {
+          setDiag((d) => ({ ...d, sessao: "ok" }));
           window.location.reload();
-          return;
+          return true;
         }
+        setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
         // Conta válida no Google, mas não é a dona do hub: sai e avisa.
         const auth = getFirebaseAuth();
         if (auth) await signOut(auth);
         setError("Essa conta Google não é a dona do hub. Entre com a conta do dono.");
-      } catch (err) {
-        if (!cancelled) setError(loginErrorMessage(err));
+        return false;
       }
+      setDiag((d) => ({ ...d, redirect: "sem resultado" }));
+    } catch (err) {
+      setDiag((d) => ({
+        ...d,
+        redirect: `erro ${loginErrorMessage(err)}`,
+      }));
+      setError(loginErrorMessage(err));
+      return false;
+    }
+
+    // Sem resultado de redirect: tenta o usuário já logado no navegador.
+    const auth = getFirebaseAuth();
+    const user = auth?.currentUser ?? null;
+    if (!user) {
+      setDiag((d) => ({ ...d, usuario: "nenhum" }));
+      return false;
+    }
+    setDiag((d) => ({
+      ...d,
+      usuario: user.email ?? "sem e-mail",
+      sessao: "criando…",
+    }));
+    try {
+      const idToken = await user.getIdToken();
+      const status = await createOwnerSession(idToken);
+      if (status === 200) {
+        setDiag((d) => ({ ...d, sessao: "ok" }));
+        window.location.reload();
+        return true;
+      }
+      setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
+      setError(
+        `Não consegui criar a sessão no hub (erro ${status}). Avise o Teo.`,
+      );
+      return false;
+    } catch {
+      setDiag((d) => ({ ...d, sessao: "falhou rede" }));
+      setError("Não consegui falar com o hub. Tente de novo.");
+      return false;
+    }
+  }
+
+  // Volta do Google (login por redirect) e usuário já logado: tenta a sessão.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (cancelled) return;
+      await attemptSession("mount");
     })();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Quem já entrou antes continua logado no Google no navegador: tenta
-  // refazer a sessão sozinho, sem pedir o botão de novo.
+  // Quem já entrou antes continua logado no Google no navegador.
   useEffect(() => {
     const auth = getFirebaseAuth();
     if (!auth) return;
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (!user || autoTried.current) return;
-      autoTried.current = true;
-      try {
-        const idToken = await user.getIdToken();
-        if (await createOwnerSession(idToken)) window.location.reload();
-      } catch {
-        // Fica na tela de login com o botão.
-      }
+    const unsub = onAuthStateChanged(auth, () => {
+      void attemptSession("auth-state");
     });
     return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // O retorno do Google pode restaurar a página do cache do navegador
+  // (bfcache) sem recarregar: nesse caso os efeitos acima não rodam de
+  // novo, e o resultado do redirect nunca é lido. Re-tenta ao restaurar.
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) {
+        tried.current = false;
+        void attemptSession("pageshow");
+      }
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleLogin() {
@@ -98,7 +177,7 @@ export default function LoginScreen() {
     setBusy(true);
     try {
       // Redirect: a página sai para o Google e volta sozinha; o resultado
-      // é lido pelo efeito acima. Se o redirect falhar, cai no catch.
+      // é lido pela tentativa acima. Se o redirect falhar, cai no catch.
       await signInWithGoogle();
     } catch (err) {
       setError(loginErrorMessage(err));
@@ -124,6 +203,11 @@ export default function LoginScreen() {
       {error && (
         <p className="max-w-xs text-center text-sm text-red-600">{error}</p>
       )}
+      {/* TEMPORÁRIO: diagnóstico visível do login (remover depois). */}
+      <p className="max-w-xs text-center text-xs text-gray-400">
+        diagnóstico: redirect: {diag.redirect} · usuário: {diag.usuario} ·
+        sessão: {diag.sessao}
+      </p>
     </div>
   );
 }

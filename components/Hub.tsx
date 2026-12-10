@@ -230,23 +230,12 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   async function handleSignIn() {
     setAuthError(null);
     try {
-      const cred = await signInWithGoogle();
-      const idToken = await cred.user.getIdToken();
-      const res = await fetch("/api/auth/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken }),
-      });
-      if (!res.ok) {
-        const auth = getFirebaseAuth();
-        if (auth) await signOut(auth);
-        setAuthError("Essa conta Google não é a dona do hub.");
-        return;
-      }
-      window.location.reload();
+      // Redirect para o Google: a página volta sozinha e a LoginScreen
+      // cria a sessão com o resultado. Se o redirect falhar, cai no catch.
+      await signInWithGoogle();
     } catch {
       setAuthError(
-        "Não foi possível entrar com o Google. Verifique a configuração do Firebase no .env.local.",
+        "Não foi possível entrar com o Google. Tente de novo.",
       );
     }
   }

@@ -51,7 +51,23 @@ export function getAdminApp(): App | null {
   return adminApp;
 }
 
+let adminDb: Firestore | null = null;
+
 export function getAdminDb(): Firestore | null {
+  if (adminDb) return adminDb;
   const app = getAdminApp();
-  return app ? getFirestore(app) : null;
+  if (!app) return null;
+  adminDb = getFirestore(app);
+  // O SDK Admin do Firestore REJEITA campos com valor `undefined`. Vários
+  // documentos do hub têm campos opcionais (assetId, roomId, statusText,
+  // url...). Sem esta opção, uma mensagem sem arquivo (assetId undefined)
+  // falhava com 500 e NADA era gravado — nem mensagem, nem tarefa, nem
+  // aprovação. `settings` só pode ser chamado antes do primeiro uso, por
+  // isso a instância fica em cache aqui.
+  try {
+    adminDb.settings({ ignoreUndefinedProperties: true });
+  } catch {
+    // Já configurado (hot reload do dev): mantém a instância existente.
+  }
+  return adminDb;
 }

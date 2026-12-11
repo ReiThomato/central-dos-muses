@@ -12,7 +12,11 @@
 // Firestore.
 
 import { authErrorResponse, requireOwner } from "@/lib/auth";
-import { deleteMuseLive, updateMuseLive } from "@/lib/data";
+import {
+  deleteMuseLive,
+  ensureMuseInGeneral,
+  updateMuseLive,
+} from "@/lib/data";
 
 type Body = Record<string, unknown> | null;
 
@@ -55,6 +59,9 @@ export async function PATCH(req: Request) {
   if (!updated) {
     return Response.json({ error: "Muse não encontrado" }, { status: 404 });
   }
+  // Aprovado = entra na sala Geral automaticamente (a sala comum); as
+  // demais salas continuam sendo escolhidas no painel de permissões.
+  await ensureMuseInGeneral(updated.id);
   return Response.json(updated);
 }
 

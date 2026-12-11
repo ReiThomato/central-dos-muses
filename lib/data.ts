@@ -9,6 +9,7 @@
 // do Firestore não conseguem expressar essa lógica sozinhas.
 
 import "server-only";
+import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb, isAdminConfigured } from "./firebase-admin";
 import { seedData } from "./seed";
 import type {
@@ -138,6 +139,7 @@ export async function getInitialData(): Promise<HubData> {
   if (!isLiveMode) return { ...seedData, mode: "demo" };
   try {
     await ensureSeedLive();
+    await ensureApprovedMusesInGeneral();
     const [
       muses,
       rooms,
@@ -192,8 +194,53 @@ export async function getInitialData(): Promise<HubData> {
 export async function listRoomsLive(): Promise<Room[]> {
   if (!isLiveMode) return seedData.rooms;
   await ensureSeedLive();
-  // Vazio é um estado válido: não volta para o seed (ver getInitialData).
+  // Um Muse aprovado precisa da sala Geral para receber e responder
+  // mensagens. Idempotente: só grava quando ele ainda não é membro.
+  await ensureApprovedMusesInGeneral();
   return listCollection<Room>("rooms");
+}
+
+/**
+ * Garante que um Muse aprovado esteja na sala Geral — a sala comum do hub.
+ * Sem isso, um Muse recém-aprovado não vê nenhuma sala: `list_rooms` e
+ * `get_messages` do MCP filtram por `memberIds`, e ele não consegue nem
+ * receber nem responder. As salas de projeto continuam com permissão
+ * manual (painel → Permissões).
+ */
+export async function ensureMuseInGeneral(museId: string): Promise<void> {
+  if (!isLiveMode || !museId) return;
+  const db = getAdminDb();
+  if (!db) return;
+  const roomRef = db.collection("rooms").doc("geral");
+  const roomDoc = await roomRef.get();
+  if (!roomDoc.exists) return;
+  const data = roomDoc.data() as DocData;
+  const memberIds = Array.isArray(data.memberIds)
+    ? data.memberIds.filter((m): m is string => typeof m === "string")
+    : [];
+  if (memberIds.includes(museId)) return;
+  const batch = db.batch();
+  // arrayUnion evita perder um membro quando dois Muses entram juntos.
+  batch.set(
+    roomRef,
+    { memberIds: FieldValue.arrayUnion(museId) },
+    { merge: true },
+  );
+  batch.set(
+    db.collection("roomMembers").doc(`geral-${museId}`),
+    { roomId: "geral", museId, canView: true },
+    { merge: true },
+  );
+  await batch.commit();
+}
+
+/** Coloca todos os Muses já aprovados na Geral (idempotente). */
+async function ensureApprovedMusesInGeneral(): Promise<void> {
+  if (!isLiveMode) return;
+  const muses = await listCollection<Muse>("muses");
+  await Promise.all(
+    muses.filter((m) => m.approved).map((m) => ensureMuseInGeneral(m.id)),
+  );
 }
 
 /** Regras do hub. Os Muses leem para guardar na própria memória. */
@@ -395,7 +442,11 @@ export async function registerMuseLive(
     };
     await db.collection("muses").doc(existing.id).set(patch, { merge: true });
     const updated = await db.collection("muses").doc(existing.id).get();
-    return withId<Muse>(existing.id, updated.data() as DocData);
+    const muse = withId<Muse>(existing.id, updated.data() as DocData);
+    // Perfil já aprovado (ex.: o Muse real assumindo o perfil do seed):
+    // entra na Geral na hora, para não ficar sem sala nenhuma.
+    if (muse.approved) await ensureMuseInGeneral(muse.id);
+    return muse;
   }
   let id = slugMuseId(profile.name);
   let n = 2;

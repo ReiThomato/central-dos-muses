@@ -693,7 +693,19 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(msg),
-    }).catch(() => {});
+    })
+      .then((res) => {
+        setAuthError(
+          res.ok
+            ? null
+            : "Não consegui salvar a mensagem no hub. Recarregue e tente de novo.",
+        );
+      })
+      .catch(() => {
+        setAuthError(
+          "Não consegui salvar a mensagem no hub. Recarregue e tente de novo.",
+        );
+      });
 
     // @sala + @muse: direciona o Muse para a sala/ação. Coloca o Muse na
     // sala (se ainda não estiver), cria a tarefa lá e avisa na sala alvo.

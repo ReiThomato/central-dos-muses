@@ -34,17 +34,30 @@ export async function POST(req: Request) {
       : body.authorId === "sistema"
         ? "sistema"
         : "muse";
-  const created = await insertMessageLive({
-    id: typeof body.id === "string" ? body.id : undefined,
-    roomId: body.roomId,
-    authorType,
-    authorId: body.authorId,
-    authorName:
-      typeof body.authorName === "string" ? body.authorName : body.authorId,
-    content: body.content,
-    mentions,
-    visibleTo,
-    assetId: typeof body.assetId === "string" ? body.assetId : undefined,
-  });
-  return Response.json(created, { status: 201 });
+  try {
+    const created = await insertMessageLive({
+      id: typeof body.id === "string" ? body.id : undefined,
+      roomId: body.roomId,
+      authorType,
+      authorId: body.authorId,
+      authorName:
+        typeof body.authorName === "string" ? body.authorName : body.authorId,
+      content: body.content,
+      mentions,
+      visibleTo,
+      assetId: typeof body.assetId === "string" ? body.assetId : undefined,
+    });
+    return Response.json(created, { status: 201 });
+  } catch (err) {
+    // Sem isto, a falha virava um 500 sem corpo: o navegador mostrava a
+    // mensagem por um instante e ela sumia no próximo snapshot.
+    console.error(
+      "[api/messages] falha ao salvar:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return Response.json(
+      { error: "Não consegui salvar a mensagem no hub." },
+      { status: 500 },
+    );
+  }
 }

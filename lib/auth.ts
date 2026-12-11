@@ -18,20 +18,30 @@ import {
   jwtVerify,
   type JWTPayload,
 } from "jose";
+import { isAdminConfigured } from "./firebase-admin";
 
 export const SESSION_COOKIE_NAME = "cdm_session";
 /** Duração do cookie de sessão: 1h — a validade do ID token. */
 export const SESSION_COOKIE_MAX_AGE = 3600;
 
+/**
+ * Dono padrão do hub. O e-mail fica aqui de propósito: o hub é pessoal e
+ * precisa continuar acessível mesmo se a variável HUB_OWNER_EMAIL faltar
+ * no deploy (foi o que travou o login antes). HUB_OWNER_EMAIL pode somar
+ * outros e-mails, separados por vírgula.
+ */
+export const DEFAULT_OWNER_EMAIL = "hyago.my@gmail.com";
+
 export type OwnerSession = { uid: string; email: string };
 
-/** E-mails donos do hub, de HUB_OWNER_EMAIL (separados por vírgula). */
+/** E-mails donos do hub: o padrão + os de HUB_OWNER_EMAIL (vírgula). */
 export function getOwnerEmails(): string[] {
   const raw = process.env.HUB_OWNER_EMAIL ?? "";
-  return raw
+  const configured = raw
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
+  return [...new Set([DEFAULT_OWNER_EMAIL, ...configured])];
 }
 
 function getProjectId(): string {
@@ -102,6 +112,10 @@ function toSession(payload: JWTPayload): OwnerSession | null {
   return { uid, email };
 }
 
+export type OwnerVerification =
+  | { ok: true; session: OwnerSession }
+  | { ok: false; reason: "token_invalido" | "nao_e_dono" };
+
 /**
  * Verifica um ID token do Firebase Auth e confere se é do dono.
  * Devolve a sessão ou null (token inválido, expirado ou não-dono).
@@ -109,10 +123,22 @@ function toSession(payload: JWTPayload): OwnerSession | null {
 export async function verifyOwnerIdToken(
   idToken: string,
 ): Promise<OwnerSession | null> {
-  if (getOwnerEmails().length === 0) return null;
+  const result = await verifyOwnerIdTokenDetailed(idToken);
+  return result.ok ? result.session : null;
+}
+
+/**
+ * Igual a `verifyOwnerIdToken`, mas diz POR QUE falhou — a tela de login
+ * usa isso para mostrar uma mensagem útil em vez de "não autorizado".
+ */
+export async function verifyOwnerIdTokenDetailed(
+  idToken: string,
+): Promise<OwnerVerification> {
   const payload = await verifyIdToken(idToken);
-  if (!payload) return null;
-  return toSession(payload);
+  if (!payload) return { ok: false, reason: "token_invalido" };
+  const session = toSession(payload);
+  if (!session) return { ok: false, reason: "nao_e_dono" };
+  return { ok: true, session };
 }
 
 /**
@@ -157,6 +183,14 @@ function parseCookie(header: string, name: string): string | null {
  * Sem credencial → 401; credencial válida de quem não é dono → 403.
  */
 export async function requireOwner(req: Request): Promise<AuthResult> {
+  // Modo demonstração (sem Firebase Admin): não há dados reais para
+  // proteger e o README promete o hub funcionando sem nenhuma conta.
+  // Assim que o Firebase Admin está configurado, o guarda volta a exigir
+  // a sessão do dono em todas as rotas.
+  if (!isAdminConfigured) {
+    return { ok: true, session: { uid: "demo", email: "demo@local" } };
+  }
+
   // 1. Cookie de sessão (o navegador envia sozinho nas chamadas do site).
   const cookieValue = parseCookie(
     req.headers.get("cookie") ?? "",

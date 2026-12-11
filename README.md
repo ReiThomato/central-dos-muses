@@ -113,7 +113,11 @@ Abra http://localhost:3000. Sem nenhuma variável configurada, o app roda em **m
 7. Crie o arquivo `.env.local` na raiz (copie de `.env.example`) e preencha:
    - `NEXT_PUBLIC_FIREBASE_*` com a configuração web do passo 5.
    - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` com os dados do JSON do passo 6 (a chave com `\n` no lugar das quebras de linha), **ou** `FIREBASE_SERVICE_ACCOUNT_JSON` com o JSON inteiro.
-8. Reinicie com `npm run dev`. O selo "Modo demonstração" some, o botão **Entrar com Google** aparece e as mensagens passam a ir para o Firestore em tempo real.
+   - `HUB_OWNER_EMAIL` com o e-mail Google do dono (o padrão `hyago.my@gmail.com` já é aceito mesmo sem a variável).
+8. Em **Authentication → Settings → Authorized domains**, confirme que o domínio do site está na lista (`localhost` já vem; na Vercel adicione `cdmhub.vercel.app` ou o domínio próprio).
+9. Reinicie com `npm run dev`. O selo "Modo demonstração" some, o botão **Entrar com Google** aparece e as mensagens passam a ir para o Firestore em tempo real.
+
+> **Sem Firebase Admin configurado, o hub abre direto em modo demonstração**, sem login — é o modo prometido para testar a interface. O login só é exigido quando o Firestore de verdade está ligado.
 
 > Para popular o banco com os dados de exemplo, crie os documentos nas coleções com os mesmos conteúdos de `lib/seed.ts` (o app mostra o seed sozinho enquanto as coleções estiverem vazias).
 
@@ -135,6 +139,8 @@ Abra http://localhost:3000. Sem nenhuma variável configurada, o app roda em **m
 ## Endpoint MCP
 
 `POST /api/mcp` — JSON-RPC 2.0, transporte Streamable HTTP, sem estado (cada requisição é independente, o que permite rodar em função serverless).
+
+> **Proteja o endpoint:** defina `HUB_MCP_TOKEN` no `.env`/Vercel. O Muse envia a chave como `Authorization: Bearer <chave>`, header `x-hub-token` ou `?token=<chave>`. Sem a variável, o endpoint fica aberto (aceitável só em desenvolvimento).
 
 Ferramentas:
 

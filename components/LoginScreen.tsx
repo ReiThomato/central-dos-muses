@@ -91,14 +91,34 @@ function readDiagExtras(): { ss: string; url: string } {
   return { ss, url };
 }
 
-/** Troca o ID token pela sessão do dono; devolve o status HTTP. */
-async function createOwnerSession(idToken: string): Promise<number> {
+type SessionResult = { ok: boolean; status: number; code?: string };
+
+/** Troca o ID token pela sessão do dono. */
+async function createOwnerSession(idToken: string): Promise<SessionResult> {
   const res = await fetch("/api/auth/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ idToken }),
   });
-  return res.status;
+  let code: string | undefined;
+  try {
+    const data = (await res.json()) as { code?: unknown };
+    code = typeof data.code === "string" ? data.code : undefined;
+  } catch {
+    // Resposta sem JSON: usa só o status.
+  }
+  return { ok: res.ok, status: res.status, code };
+}
+
+/** Mensagem legível para a falha ao criar a sessão. */
+function sessionErrorMessage(result: SessionResult): string {
+  if (result.code === "nao_e_dono") {
+    return "Essa conta Google não é a dona do hub. Entre com hyago.my@gmail.com.";
+  }
+  if (result.code === "token_invalido") {
+    return "O login do Google expirou ou não foi validado. Tente de novo.";
+  }
+  return `Não consegui criar a sessão no hub (erro ${result.status}). Tente de novo.`;
 }
 
 export default function LoginScreen() {
@@ -155,22 +175,20 @@ export default function LoginScreen() {
           usuario: result.user.email ?? "sem e-mail",
           sessao: "criando…",
         }));
-        const status = await createOwnerSession(idToken);
-        if (status === 200) {
+        const session = await createOwnerSession(idToken);
+        if (session.ok) {
           report.sessao = "ok";
           setDiag((d) => ({ ...d, sessao: "ok" }));
           await reportDiag(report);
           window.location.reload();
           return true;
         }
-        report.sessao = `falhou ${status}`;
-        setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
+        report.sessao = `falhou ${session.status}`;
+        setDiag((d) => ({ ...d, sessao: `falhou ${session.status}` }));
         // Conta válida no Google, mas não é a dona do hub: sai e avisa.
         const auth = getFirebaseAuth();
         if (auth) await signOut(auth);
-        return fail(
-          "Essa conta Google não é a dona do hub. Entre com a conta do dono.",
-        );
+        return fail(sessionErrorMessage(session));
       }
       report.redirect = "sem resultado";
       setDiag((d) => ({ ...d, redirect: "sem resultado" }));
@@ -200,19 +218,17 @@ export default function LoginScreen() {
     }));
     try {
       const idToken = await user.getIdToken();
-      const status = await createOwnerSession(idToken);
-      if (status === 200) {
+      const session = await createOwnerSession(idToken);
+      if (session.ok) {
         report.sessao = "ok";
         setDiag((d) => ({ ...d, sessao: "ok" }));
         await reportDiag(report);
         window.location.reload();
         return true;
       }
-      report.sessao = `falhou ${status}`;
-      setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
-      return fail(
-        `Não consegui criar a sessão no hub (erro ${status}). Avise o Teo.`,
-      );
+      report.sessao = `falhou ${session.status}`;
+      setDiag((d) => ({ ...d, sessao: `falhou ${session.status}` }));
+      return fail(sessionErrorMessage(session));
     } catch (err) {
       report.sessao = "falhou rede";
       setDiag((d) => ({ ...d, sessao: "falhou rede" }));
@@ -330,11 +346,16 @@ export default function LoginScreen() {
           último erro: {lastError}
         </p>
       )}
-      {/* TEMPORÁRIO: diagnóstico visível do login (remover depois). */}
-      <p className="max-w-xs text-center text-xs text-gray-400">
-        diagnóstico: redirect: {diag.redirect} · usuário: {diag.usuario} ·
-        sessão: {diag.sessao} · ss: {diag.ss} · url: {diag.url}
-      </p>
+      {/* TEMPORÁRIO: detalhes do fluxo, escondidos até serem necessários. */}
+      <details className="max-w-xs text-center text-xs text-gray-400">
+        <summary className="cursor-pointer select-none">
+          Detalhes do login
+        </summary>
+        <p className="mt-1">
+          redirect: {diag.redirect} · usuário: {diag.usuario} · sessão:{" "}
+          {diag.sessao} · ss: {diag.ss} · url: {diag.url}
+        </p>
+      </details>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { getInitialData } from "@/lib/data";
+import { getInitialData, isLiveMode } from "@/lib/data";
 import { getOwnerSession } from "@/lib/auth";
 import Hub from "@/components/Hub";
 import LoginScreen from "@/components/LoginScreen";
@@ -24,6 +24,12 @@ async function HubLoader() {
 // porque a sessão nunca era conferida na requisição de verdade.
 async function Gate() {
   await connection();
+  // Sem Firebase Admin configurado não existe dado real para proteger:
+  // o hub abre direto em modo demonstração, como o README promete. Com o
+  // Firebase configurado (produção), continua exigindo a sessão do dono.
+  if (!isLiveMode) {
+    return <HubLoader />;
+  }
   const session = await getOwnerSession();
   if (!session) {
     return <LoginScreen />;

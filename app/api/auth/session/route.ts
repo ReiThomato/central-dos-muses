@@ -8,8 +8,19 @@ import { NextResponse } from "next/server";
 import {
   SESSION_COOKIE_MAX_AGE,
   SESSION_COOKIE_NAME,
-  verifyOwnerIdToken,
+  verifyOwnerIdTokenDetailed,
 } from "@/lib/auth";
+
+/** O cookie só é `secure` quando a requisição chegou por HTTPS. */
+function isSecureRequest(req: Request): boolean {
+  const forwarded = req.headers.get("x-forwarded-proto");
+  if (forwarded) return forwarded.split(",")[0].trim() === "https";
+  try {
+    return new URL(req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<
@@ -18,26 +29,27 @@ export async function POST(req: Request) {
   > | null;
   const idToken =
     typeof body?.idToken === "string" ? body.idToken : "";
-  // Diagnóstico temporário (remover após resolver o login).
-  console.warn("[auth/session] POST recebido, token presente:", Boolean(idToken));
   if (!idToken) {
     return NextResponse.json(
-      { error: "idToken é obrigatório" },
+      { error: "idToken é obrigatório", code: "token_ausente" },
       { status: 401 },
     );
   }
-  const owner = await verifyOwnerIdToken(idToken);
-  if (!owner) {
-    // Diagnóstico temporário (remover após resolver o login).
-    console.warn("[auth/session] verifyOwnerIdToken retornou null");
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+  const result = await verifyOwnerIdTokenDetailed(idToken);
+  if (!result.ok) {
+    const message =
+      result.reason === "nao_e_dono"
+        ? "Essa conta Google não é a dona do hub."
+        : "Não foi possível validar o login do Google.";
+    return NextResponse.json(
+      { error: message, code: result.reason },
+      { status: 401 },
+    );
   }
-  // Diagnóstico temporário (remover após resolver o login).
-  console.warn("[auth/session] sessão criada para", owner.email);
-  const res = NextResponse.json({ ok: true, email: owner.email });
+  const res = NextResponse.json({ ok: true, email: result.session.email });
   res.cookies.set(SESSION_COOKIE_NAME, idToken, {
     httpOnly: true,
-    secure: true,
+    secure: isSecureRequest(req),
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_COOKIE_MAX_AGE,

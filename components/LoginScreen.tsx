@@ -41,7 +41,33 @@ type Diag = {
   redirect: string;
   usuario: string;
   sessao: string;
+  // Só os NOMES das chaves do Firebase no sessionStorage (nunca os valores,
+  // que podem conter credenciais) + se a URL voltou com hash/query do Google.
+  ss: string;
+  url: string;
 };
+
+/** Lê só metadados seguros para o diagnóstico (nomes de chaves, não valores). */
+function readDiagExtras(): { ss: string; url: string } {
+  let ss = "vazio";
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && k.toLowerCase().includes("firebase")) keys.push(k);
+    }
+    if (keys.length > 0) ss = keys.join(",");
+  } catch {
+    ss = "inacessível";
+  }
+  const url =
+    window.location.hash.length > 0
+      ? "com-hash"
+      : window.location.search.length > 0
+        ? "com-query"
+        : "limpa";
+  return { ss, url };
+}
 
 /** Troca o ID token pela sessão do dono; devolve o status HTTP. */
 async function createOwnerSession(idToken: string): Promise<number> {
@@ -60,6 +86,8 @@ export default function LoginScreen() {
     redirect: "aguardando",
     usuario: "nenhum",
     sessao: "não tentada",
+    ss: "?",
+    url: "?",
   });
   const tried = useRef(false);
 
@@ -135,10 +163,12 @@ export default function LoginScreen() {
 
   // Volta do Google (login por redirect) e usuário já logado: tenta a sessão.
   useEffect(() => {
+    setDiag((d) => ({ ...d, ...readDiagExtras() }));
     let cancelled = false;
     (async () => {
       if (cancelled) return;
       await attemptSession("mount");
+      setDiag((d) => ({ ...d, ...readDiagExtras() }));
     })();
     return () => {
       cancelled = true;
@@ -159,12 +189,17 @@ export default function LoginScreen() {
 
   // O retorno do Google pode restaurar a página do cache do navegador
   // (bfcache) sem recarregar: nesse caso os efeitos acima não rodam de
-  // novo, e o resultado do redirect nunca é lido. Re-tenta ao restaurar.
+  // novo, e o resultado do redirect nunca é lido. Pior: o SDK do
+  // Firebase guarda o resultado de getRedirectResult() num mapa
+  // em memória (redirectOutcomeMap) pelo tempo de vida da página —
+  // depois da primeira chamada, qualquer nova chamada devolve o
+  // null guardado sem nem olhar a flag do sessionStorage. Por isso
+  // tentar de novo no lugar não adianta: é preciso recarregar de
+  // verdade, para zerar o mapa do SDK e ler a flag do zero.
   useEffect(() => {
     function onPageShow(event: PageTransitionEvent) {
       if (event.persisted) {
-        tried.current = false;
-        void attemptSession("pageshow");
+        window.location.reload();
       }
     }
     window.addEventListener("pageshow", onPageShow);
@@ -206,7 +241,7 @@ export default function LoginScreen() {
       {/* TEMPORÁRIO: diagnóstico visível do login (remover depois). */}
       <p className="max-w-xs text-center text-xs text-gray-400">
         diagnóstico: redirect: {diag.redirect} · usuário: {diag.usuario} ·
-        sessão: {diag.sessao}
+        sessão: {diag.sessao} · ss: {diag.ss} · url: {diag.url}
       </p>
     </div>
   );

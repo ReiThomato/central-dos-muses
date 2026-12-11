@@ -78,32 +78,36 @@ export async function ensureSeedLive(): Promise<void> {
     if (meta.exists && meta.data()?.seeded === true) return;
 
     const [musesSnap, roomsSnap, membersSnap, rulesSnap] = await Promise.all([
-      db.collection("muses").limit(1).get(),
-      db.collection("rooms").limit(1).get(),
-      db.collection("roomMembers").limit(1).get(),
-      db.collection("rules").limit(1).get(),
+      db.getAll(...seedData.muses.map(({ id }) => db.collection("muses").doc(id))),
+      db.getAll(...seedData.rooms.map(({ id }) => db.collection("rooms").doc(id))),
+      db.getAll(
+        ...seedData.roomMembers.map(({ id }) =>
+          db.collection("roomMembers").doc(id),
+        ),
+      ),
+      db.getAll(...seedData.rules.map(({ id }) => db.collection("rules").doc(id))),
     ]);
     const batch = db.batch();
-    seedData.muses.forEach((muse) => {
-      if (musesSnap.empty) {
+    seedData.muses.forEach((muse, i) => {
+      if (!musesSnap[i].exists) {
         const { id, ...data } = muse;
         batch.set(db.collection("muses").doc(id), data);
       }
     });
-    seedData.rooms.forEach((room) => {
-      if (roomsSnap.empty) {
+    seedData.rooms.forEach((room, i) => {
+      if (!roomsSnap[i].exists) {
         const { id, ...data } = room;
         batch.set(db.collection("rooms").doc(id), data);
       }
     });
-    seedData.roomMembers.forEach((member) => {
-      if (membersSnap.empty) {
+    seedData.roomMembers.forEach((member, i) => {
+      if (!membersSnap[i].exists) {
         const { id, ...data } = member;
         batch.set(db.collection("roomMembers").doc(id), data);
       }
     });
-    seedData.rules.forEach((rule) => {
-      if (rulesSnap.empty) {
+    seedData.rules.forEach((rule, i) => {
+      if (!rulesSnap[i].exists) {
         const { id, ...data } = rule;
         batch.set(db.collection("rules").doc(id), data);
       }

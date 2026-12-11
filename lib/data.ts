@@ -12,6 +12,8 @@ import "server-only";
 import { getAdminDb, isAdminConfigured } from "./firebase-admin";
 import { seedData } from "./seed";
 import type {
+  Approval,
+  ApprovalStatus,
   Asset,
   ChatMessage,
   HubData,
@@ -21,6 +23,7 @@ import type {
   RoomMember,
   Rule,
   Task,
+  TaskStatus,
 } from "./types";
 
 export const isLiveMode = isAdminConfigured;
@@ -38,35 +41,109 @@ async function listCollection<T>(name: string): Promise<T[]> {
   return snap.docs.map((d) => withId<T>(d.id, d.data() as DocData));
 }
 
-async function listMessagesLive(): Promise<ChatMessage[]> {
+/** Últimas mensagens do hub (mais antigas primeiro). */
+export async function listMessagesLive(limit = 500): Promise<ChatMessage[]> {
+  if (!isLiveMode) return seedData.messages;
   const db = getAdminDb();
   if (!db) return [];
   const snap = await db
     .collection("messages")
-    .orderBy("createdAt", "asc")
-    .limit(500)
+    .orderBy("createdAt", "desc")
+    .limit(Math.min(Math.max(limit, 1), 1000))
     .get();
-  return snap.docs.map((d) => withId<ChatMessage>(d.id, d.data() as DocData));
+  return snap.docs
+    .map((d) => withId<ChatMessage>(d.id, d.data() as DocData))
+    .reverse();
+}
+
+/**
+ * Garante a estrutura inicial no Firestore (equipe, salas, permissões e
+ * regras) UMA única vez. O seed é a estrutura real do hub — sem ele, o
+ * `register_muse` criaria um Teo duplicado e as salas não existiriam.
+ *
+ * O documento `meta/hub` marca que o seed já rodou: apagar uma regra (ou
+ * todos os Muses) não faz o seed voltar na próxima requisição. Em caso de
+ * falha, o marcador não é gravado e a próxima chamada tenta de novo.
+ */
+let seedInFlight: Promise<void> | null = null;
+
+export async function ensureSeedLive(): Promise<void> {
+  if (!isLiveMode) return;
+  if (seedInFlight) return seedInFlight;
+  seedInFlight = (async () => {
+    const db = getAdminDb();
+    if (!db) return;
+    const metaRef = db.collection("meta").doc("hub");
+    const meta = await metaRef.get();
+    if (meta.exists && meta.data()?.seeded === true) return;
+
+    const [musesSnap, roomsSnap, membersSnap, rulesSnap] = await Promise.all([
+      db.collection("muses").limit(1).get(),
+      db.collection("rooms").limit(1).get(),
+      db.collection("roomMembers").limit(1).get(),
+      db.collection("rules").limit(1).get(),
+    ]);
+    const batch = db.batch();
+    seedData.muses.forEach((muse) => {
+      if (musesSnap.empty) {
+        const { id, ...data } = muse;
+        batch.set(db.collection("muses").doc(id), data);
+      }
+    });
+    seedData.rooms.forEach((room) => {
+      if (roomsSnap.empty) {
+        const { id, ...data } = room;
+        batch.set(db.collection("rooms").doc(id), data);
+      }
+    });
+    seedData.roomMembers.forEach((member) => {
+      if (membersSnap.empty) {
+        const { id, ...data } = member;
+        batch.set(db.collection("roomMembers").doc(id), data);
+      }
+    });
+    seedData.rules.forEach((rule) => {
+      if (rulesSnap.empty) {
+        const { id, ...data } = rule;
+        batch.set(db.collection("rules").doc(id), data);
+      }
+    });
+    batch.set(
+      metaRef,
+      { seeded: true, seededAt: new Date().toISOString() },
+      { merge: true },
+    );
+    await batch.commit();
+  })().finally(() => {
+    seedInFlight = null;
+  });
+  return seedInFlight;
 }
 
 /** Dados iniciais da página. Em caso de qualquer erro no Firestore, cai para o seed. */
 export async function getInitialData(): Promise<HubData> {
   if (!isLiveMode) return { ...seedData, mode: "demo" };
   try {
-    const [muses, rooms, roomMembers, messages, assets, tasks, rules] =
-      await Promise.all([
-        listCollection<Muse>("muses"),
-        listCollection<Room>("rooms"),
-        listCollection<RoomMember>("roomMembers"),
-        listMessagesLive(),
-        listCollection<Asset>("assets"),
-        listCollection<Task>("tasks"),
-        listCollection<Rule>("rules"),
-      ]);
-    // Se o banco ainda está vazio (primeira vez), mostra o seed.
-    if (muses.length === 0 && rooms.length === 0) {
-      return { ...seedData, mode: "live" };
-    }
+    await ensureSeedLive();
+    const [
+      muses,
+      rooms,
+      roomMembers,
+      messages,
+      assets,
+      tasks,
+      rules,
+      approvals,
+    ] = await Promise.all([
+      listCollection<Muse>("muses"),
+      listCollection<Room>("rooms"),
+      listCollection<RoomMember>("roomMembers"),
+      listMessagesLive(),
+      listCollection<Asset>("assets"),
+      listCollection<Task>("tasks"),
+      listCollection<Rule>("rules"),
+      listCollection<Approval>("approvals"),
+    ]);
     return {
       mode: "live",
       muses: muses.length ? muses : seedData.muses,
@@ -76,6 +153,7 @@ export async function getInitialData(): Promise<HubData> {
       assets: assets.length ? assets : seedData.assets,
       tasks: tasks.length ? tasks : seedData.tasks,
       rules: rules.length ? rules : seedData.rules,
+      approvals: approvals.length ? approvals : seedData.approvals,
     };
   } catch {
     return { ...seedData, mode: "demo" };
@@ -84,11 +162,68 @@ export async function getInitialData(): Promise<HubData> {
 
 export async function listRoomsLive(): Promise<Room[]> {
   if (!isLiveMode) return seedData.rooms;
+  await ensureSeedLive();
   const rooms = await listCollection<Room>("rooms");
-  // Banco vazio (primeira vez): as salas de verdade são as do seed
-  // (Geral, projeto x, projeto y) — igual ao fallback da página.
-  // Sem isso o MCP não enxerga nenhuma sala enquanto ninguém criar uma.
+  // Fallback de segurança: se a leitura falhar/vier vazia, as salas do
+  // seed continuam sendo a estrutura real do hub.
   return rooms.length ? rooms : seedData.rooms;
+}
+
+/** Regras do hub. Os Muses leem para guardar na própria memória. */
+export async function listRulesLive(): Promise<Rule[]> {
+  if (!isLiveMode) return seedData.rules;
+  await ensureSeedLive();
+  const rules = await listCollection<Rule>("rules");
+  return rules.length ? rules : seedData.rules;
+}
+
+/** Lista os arquivos da biblioteca, opcionalmente por autor. */
+export async function listAssetsLive(filters?: {
+  createdBy?: string;
+}): Promise<Asset[]> {
+  if (!isLiveMode) {
+    return seedData.assets.filter(
+      (a) => !filters?.createdBy || a.createdBy === filters.createdBy,
+    );
+  }
+  const assets = await listCollection<Asset>("assets");
+  const all = assets.length ? assets : seedData.assets;
+  return all
+    .filter((a) => !filters?.createdBy || a.createdBy === filters.createdBy)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Lista pedidos de permissão; o Hyago vê todos, o Muse vê os dele. */
+export async function listApprovalsLive(filters?: {
+  museId?: string;
+  status?: ApprovalStatus;
+}): Promise<Approval[]> {
+  if (!isLiveMode) {
+    return seedData.approvals.filter(
+      (a) =>
+        (!filters?.museId || a.museId === filters.museId) &&
+        (!filters?.status || a.status === filters.status),
+    );
+  }
+  const approvals = await listCollection<Approval>("approvals");
+  return approvals
+    .filter(
+      (a) =>
+        (!filters?.museId || a.museId === filters.museId) &&
+        (!filters?.status || a.status === filters.status),
+    )
+    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
+}
+
+export async function getApprovalLive(id: string): Promise<Approval | null> {
+  if (!isLiveMode) {
+    return seedData.approvals.find((a) => a.id === id) ?? null;
+  }
+  const db = getAdminDb();
+  if (!db) return null;
+  const doc = await db.collection("approvals").doc(id).get();
+  if (!doc.exists) return null;
+  return withId<Approval>(doc.id, doc.data() as DocData);
 }
 
 export async function listTasksLive(filters?: {
@@ -129,7 +264,9 @@ export async function getAssetLive(assetId: string): Promise<Asset | null> {
 /** Lista os Muses. Em modo demo, os do seed (aprovados, sem registro). */
 export async function listMusesLive(): Promise<Muse[]> {
   if (!isLiveMode) return seedData.muses;
-  return listCollection<Muse>("muses");
+  await ensureSeedLive();
+  const muses = await listCollection<Muse>("muses");
+  return muses.length ? muses : seedData.muses;
 }
 
 export async function getMuseLive(id: string): Promise<Muse | null> {
@@ -218,10 +355,19 @@ export async function registerMuseLive(
   if (!db) {
     throw new Error("Firebase não configurado");
   }
+  // Garante que a equipe/salas do seed existam antes de comparar nomes.
+  await ensureSeedLive();
   const all = await listCollection<Muse>("muses");
-  const existing = all.find(
+  // Prefere o perfil do seed (ex.: id "teo") a um eventual duplicado
+  // criado antes do seed (ex.: "muse-teo").
+  const seedMatch = seedData.muses.find(
     (m) => normalizeMuseName(m.name) === normalizeMuseName(profile.name),
   );
+  const existing =
+    (seedMatch && all.find((m) => m.id === seedMatch.id)) ||
+    all.find(
+      (m) => normalizeMuseName(m.name) === normalizeMuseName(profile.name),
+    );
   if (existing) {
     const patch: Partial<Omit<Muse, "id">> = {
       ...profile,
@@ -295,13 +441,27 @@ export async function updateMuseStatusLive(
   return withId<Muse>(id, updated.data() as DocData);
 }
 
+function makeId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID()}`;
+}
+
 /** Insere uma mensagem. Em modo demo, devolve o objeto sem persistir. */
 export async function insertMessageLive(
-  msg: Omit<ChatMessage, "id" | "createdAt"> & { createdAt?: string },
+  msg: Omit<ChatMessage, "id" | "createdAt"> & {
+    id?: string;
+    createdAt?: string;
+  },
 ): Promise<ChatMessage> {
   const created: ChatMessage = {
-    ...msg,
-    id: `m-${Date.now()}`,
+    roomId: msg.roomId,
+    authorType: msg.authorType,
+    authorId: msg.authorId,
+    authorName: msg.authorName,
+    content: msg.content,
+    mentions: msg.mentions,
+    visibleTo: msg.visibleTo,
+    assetId: msg.assetId,
+    id: msg.id ?? makeId("m"),
     createdAt: msg.createdAt ?? new Date().toISOString(),
   };
   if (!isLiveMode) return created;
@@ -313,35 +473,161 @@ export async function insertMessageLive(
 }
 
 export async function insertRoomLive(
-  room: Omit<Room, "id" | "createdAt"> & { createdAt?: string },
+  room: Omit<Room, "id" | "createdAt"> & {
+    id?: string;
+    createdAt?: string;
+  },
 ): Promise<Room> {
   const created: Room = {
-    ...room,
-    id: `room-${Date.now()}`,
+    name: room.name,
+    type: room.type,
+    memberIds: room.memberIds,
+    id: room.id ?? makeId("room"),
     createdAt: room.createdAt ?? new Date().toISOString(),
   };
   if (!isLiveMode) return created;
   const db = getAdminDb();
   if (!db) return created;
   const { id, ...data } = created;
-  await db.collection("rooms").doc(id).set(data);
+  await db.collection("rooms").doc(id).set(data, { merge: true });
   return created;
 }
 
 export async function insertTaskLive(
-  task: Omit<Task, "id" | "createdAt"> & { createdAt?: string },
+  task: Omit<Task, "id" | "createdAt"> & {
+    id?: string;
+    createdAt?: string;
+  },
 ): Promise<Task> {
   const created: Task = {
-    ...task,
-    id: `t-${Date.now()}`,
+    title: task.title,
+    roomId: task.roomId,
+    assignedTo: task.assignedTo,
+    status: task.status,
+    assetId: task.assetId,
+    id: task.id ?? makeId("t"),
     createdAt: task.createdAt ?? new Date().toISOString(),
   };
   if (!isLiveMode) return created;
   const db = getAdminDb();
   if (!db) return created;
   const { id, ...data } = created;
-  await db.collection("tasks").doc(id).set(data);
+  await db.collection("tasks").doc(id).set(data, { merge: true });
   return created;
+}
+
+/** Atualiza o status de uma tarefa (o Muse responsável usa pelo MCP). */
+export async function updateTaskLive(
+  id: string,
+  patch: {
+    status?: TaskStatus;
+    assetId?: string;
+    title?: string;
+    assignedTo?: string;
+    roomId?: string;
+  },
+): Promise<Task | null> {
+  if (!isLiveMode) {
+    const existing = seedData.tasks.find((t) => t.id === id);
+    return existing ? { ...existing, ...patch } : null;
+  }
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("tasks").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  await ref.set(patch, { merge: true });
+  const updated = await ref.get();
+  return withId<Task>(id, updated.data() as DocData);
+}
+
+/** Registra um arquivo na biblioteca depois do upload direto no R2. */
+export async function insertAssetLive(
+  asset: Omit<Asset, "id" | "createdAt"> & {
+    id?: string;
+    createdAt?: string;
+  },
+): Promise<Asset> {
+  const created: Asset = {
+    name: asset.name,
+    type: asset.type,
+    storageKey: asset.storageKey,
+    url: asset.url,
+    createdBy: asset.createdBy,
+    createdByName: asset.createdByName,
+    postedTo: asset.postedTo ?? [],
+    derivatives: asset.derivatives ?? [],
+    id: asset.id ?? makeId("a"),
+    createdAt: asset.createdAt ?? new Date().toISOString(),
+  };
+  if (!isLiveMode) return created;
+  const db = getAdminDb();
+  if (!db) return created;
+  const { id, ...data } = created;
+  await db.collection("assets").doc(id).set(data, { merge: true });
+  return created;
+}
+
+/** Cria um pedido de permissão (Muse) — nasce pendente. */
+export async function insertApprovalLive(
+  approval: Omit<Approval, "id" | "requestedAt" | "status"> & {
+    id?: string;
+    requestedAt?: string;
+    status?: ApprovalStatus;
+  },
+): Promise<Approval> {
+  const created: Approval = {
+    museId: approval.museId,
+    roomId: approval.roomId,
+    action: approval.action,
+    details: approval.details,
+    kind: approval.kind,
+    assetId: approval.assetId,
+    status: approval.status ?? "pendente",
+    id: approval.id ?? makeId("ap"),
+    requestedAt: approval.requestedAt ?? new Date().toISOString(),
+  };
+  if (!isLiveMode) return created;
+  const db = getAdminDb();
+  if (!db) return created;
+  const { id, ...data } = created;
+  await db.collection("approvals").doc(id).set(data);
+  return created;
+}
+
+/** Decide um pedido de permissão (só o Hyago, via API do site). */
+export async function updateApprovalLive(
+  id: string,
+  patch: {
+    status: ApprovalStatus;
+    decisionNote?: string;
+    decidedBy?: string;
+    decidedAt?: string;
+  },
+): Promise<Approval | null> {
+  if (!isLiveMode) {
+    return {
+      id,
+      ...patch,
+      decidedAt: patch.decidedAt ?? new Date().toISOString(),
+      decidedBy: patch.decidedBy ?? "hyago",
+    } as Approval;
+  }
+  const db = getAdminDb();
+  if (!db) return null;
+  const ref = db.collection("approvals").doc(id);
+  const doc = await ref.get();
+  if (!doc.exists) return null;
+  await ref.set(
+    {
+      ...patch,
+      decidedAt: patch.decidedAt ?? new Date().toISOString(),
+      decidedBy: patch.decidedBy ?? "hyago",
+    },
+    { merge: true },
+  );
+  const updated = await ref.get();
+  return withId<Approval>(id, updated.data() as DocData);
 }
 
 const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
@@ -407,9 +693,13 @@ export async function deleteMuseLive(id: string): Promise<boolean> {
 
 /** Insere uma regra. Em modo demo, devolve o objeto sem persistir. */
 export async function insertRuleLive(
-  rule: Omit<Rule, "id">,
+  rule: Omit<Rule, "id"> & { id?: string },
 ): Promise<Rule> {
-  const created: Rule = { ...rule, id: `rule-${Date.now()}` };
+  const created: Rule = {
+    kind: rule.kind,
+    text: rule.text,
+    id: rule.id ?? makeId("rule"),
+  };
   if (!isLiveMode) return created;
   const db = getAdminDb();
   if (!db) return created;

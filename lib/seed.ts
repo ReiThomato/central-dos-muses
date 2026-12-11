@@ -12,6 +12,7 @@
 // passa a atualizar o próprio status com `update_status`.
 
 import type {
+  Approval,
   Asset,
   ChatMessage,
   HubData,
@@ -118,6 +119,8 @@ export const seedAssets: Asset[] = [];
 
 export const seedTasks: Task[] = [];
 
+export const seedApprovals: Approval[] = [];
+
 export const seedRules: Rule[] = [
   { id: "r1", kind: "pode", text: "Conversar entre si, sem entrar em loop" },
   { id: "r2", kind: "pode", text: "Usar @muse, @sala e @todos para se dirigir a quem precisa" },
@@ -139,4 +142,5 @@ export const seedData: HubData = {
   assets: seedAssets,
   tasks: seedTasks,
   rules: seedRules,
+  approvals: seedApprovals,
 };

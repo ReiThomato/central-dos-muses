@@ -130,6 +130,35 @@ export interface Rule {
   text: string;
 }
 
+export type ApprovalKind = "acao" | "post" | "arquivo";
+export type ApprovalStatus = "pendente" | "aprovado" | "recusado";
+
+/**
+ * Pedido de permissão de um Muse para uma ação sensível (postar, publicar,
+ * apagar, gastar...). Fica pendente até o Hyago aprovar ou recusar no hub.
+ * A regra do hub é: o Muse pede antes, nunca faz sozinho.
+ */
+export interface Approval {
+  id: string;
+  museId: string;
+  /** Sala onde a ação vai acontecer (opcional). */
+  roomId?: string;
+  /** Título curto: "Postar o reel no Instagram". */
+  action: string;
+  /** Contexto: o que exatamente será feito, onde e por quê. */
+  details?: string;
+  kind: ApprovalKind;
+  status: ApprovalStatus;
+  /** Arquivo envolvido, quando houver. */
+  assetId?: string;
+  requestedAt: string;
+  decidedAt?: string;
+  /** "hyago" quando o dono decide. */
+  decidedBy?: string;
+  /** Recado do Hyago ao decidir. */
+  decisionNote?: string;
+}
+
 /** Quem está olhando o hub agora: o Hyago ou um dos Muses. */
 export type Persona = string; // "hyago" ou id de um Muse
 
@@ -142,4 +171,5 @@ export interface HubData {
   assets: Asset[];
   tasks: Task[];
   rules: Rule[];
+  approvals: Approval[];
 }

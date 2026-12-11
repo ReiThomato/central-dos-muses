@@ -28,9 +28,16 @@ export async function POST(req: Request) {
   const visibleTo: ChatMessage["visibleTo"] = Array.isArray(body.visibleTo)
     ? body.visibleTo.filter((m): m is string => typeof m === "string")
     : "all";
+  const authorType =
+    body.authorId === "hyago"
+      ? "hyago"
+      : body.authorId === "sistema"
+        ? "sistema"
+        : "muse";
   const created = await insertMessageLive({
+    id: typeof body.id === "string" ? body.id : undefined,
     roomId: body.roomId,
-    authorType: body.authorId === "hyago" ? "hyago" : "muse",
+    authorType,
     authorId: body.authorId,
     authorName:
       typeof body.authorName === "string" ? body.authorName : body.authorId,

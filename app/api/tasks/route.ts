@@ -3,6 +3,15 @@
 
 import { authErrorResponse, requireOwner } from "@/lib/auth";
 import { insertTaskLive } from "@/lib/data";
+import type { TaskStatus } from "@/lib/types";
+
+const TASK_STATUSES: TaskStatus[] = [
+  "a_fazer",
+  "fazendo",
+  "aguardando_aprovacao",
+  "concluida",
+  "postada",
+];
 
 export async function POST(req: Request) {
   const auth = await requireOwner(req);
@@ -20,12 +29,20 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const status =
+    typeof body.status === "string" &&
+    TASK_STATUSES.includes(body.status as TaskStatus)
+      ? (body.status as TaskStatus)
+      : "a_fazer";
   const created = await insertTaskLive({
+    id: typeof body.id === "string" ? body.id : undefined,
     title: body.title.trim(),
     roomId: body.roomId,
     assignedTo: body.assignedTo,
-    status: "a_fazer",
+    status,
     assetId: typeof body.assetId === "string" ? body.assetId : undefined,
+    createdAt:
+      typeof body.createdAt === "string" ? body.createdAt : undefined,
   });
   return Response.json(created, { status: 201 });
 }

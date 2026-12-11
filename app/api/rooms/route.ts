@@ -21,9 +21,12 @@ export async function POST(req: Request) {
   const type =
     body.type === "dm" ? "dm" : body.type === "projeto" ? "projeto" : "geral";
   const created = await insertRoomLive({
+    id: typeof body.id === "string" ? body.id : undefined,
     name: body.name.trim(),
     type,
     memberIds,
+    createdAt:
+      typeof body.createdAt === "string" ? body.createdAt : undefined,
   });
   return Response.json(created, { status: 201 });
 }

@@ -29,6 +29,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "text é obrigatório" }, { status: 400 });
   }
   const created = await insertRuleLive({
+    id: typeof body.id === "string" ? body.id : undefined,
     kind: asKind(body.kind),
     text: body.text.trim(),
   });

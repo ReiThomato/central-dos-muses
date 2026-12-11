@@ -9,9 +9,9 @@ rules_version = '2';
 // no código do app (campo `visibleTo` da mensagem) e no MCP — as regras
 // do Firestore não conseguem expressar essa lógica sozinhas.
 //
-// ESTAS REGRAS AINDA NÃO ESTÃO PUBLICADAS no console do Firebase.
-// Para publicar: console.firebase.google.com → projeto Central dos Muses
-// → Firestore Database → Regras → colar este arquivo → Publicar.
+// ESTAS REGRAS JÁ ESTÃO PUBLICADAS no projeto `central-dos-muses`.
+// Para republicar: `firebase deploy --only firestore:rules --project central-dos-muses`
+// (ou console.firebase.google.com → Firestore Database → Regras).
 service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner() {

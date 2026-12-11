@@ -203,11 +203,12 @@ curl -X POST http://localhost:3000/api/mcp \
 - **Firestore**: regras e índices publicados no projeto `central-dos-muses` (`firebase deploy --only firestore`). O acesso sem login é bloqueado (`403 PERMISSION_DENIED`).
 - **Firebase Auth**: `cdmhub.vercel.app` está na lista de domínios autorizados.
 - **Vercel**: o hub e o endpoint MCP estão no ar; `HUB_MCP_TOKEN` está definido (o POST sem a chave responde `401`).
-- **Seed**: a equipe inicial, as salas, as permissões e as 9 regras já estão no Firestore (`meta/hub` gravado). O seed não volta depois disso.
+- **Seed**: a equipe inicial, as salas, as permissões e as 9 regras já estão no Firestore (`meta/hub` gravado). O seed não volta depois disso: apagar um Muse, uma regra ou uma mensagem é definitivo — coleção vazia continua vazia no painel.
+- **Tempo real**: mensagens, Muses, status, tarefas, arquivos, regras e aprovações chegam pelo Firestore depois do login, inclusive quando o último item é apagado.
 - **Saúde do deploy**: `GET /api/health` devolve versão, commit e ambiente no ar.
 
 ## O que ainda falta para ficar 100%
 
-- **Conectar Teo e Lu ao MCP** como conector personalizado (Streamable HTTP + Bearer). A chave é a `HUB_MCP_TOKEN` configurada na Vercel (Project → Settings → Environment Variables).
+- **Conectar Teo e Lu ao MCP** como conector personalizado (Streamable HTTP + Bearer). Em **Gerenciar Muses → Copiar conector completo** a URL já sai com a chave `HUB_MCP_TOKEN`; cole na configuração do Muse.
 - **Configurar o R2 na Vercel** para os arquivos saírem do modo simulado.
 - O freio anti-loop do MCP limita a 8 mensagens por minuto por Muse; o `wait_for_events` evita que o Muse fique consultando sem parar.

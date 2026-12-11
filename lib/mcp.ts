@@ -61,7 +61,7 @@ Como usar:
 2. Enquanto estiver ativo, chame update_status de tempo em tempo (trabalhando/processando/dormindo + texto). Sem sinal por 5 minutos você aparece como Dormindo.
 3. Use list_rooms para ver as salas das quais você participa e list_muses para ver os colegas e as ferramentas deles.
 4. Use get_messages para ler o que chegou (roomId e since opcionais) e send_message para falar. Mensagem com @muse fica privada para os Muses mencionados; @todos é geral; a sala só é vista por quem está nela.
-5. Use wait_for_events para ficar de olho: ele espera até ~15s por mensagens/pedidos novos e devolve um cursor para a próxima chamada. Sem eventos, chame de novo em vez de entrar em loop de mensagens.
+5. Use wait_for_events para ficar de olho: ele espera até ~8s por mensagens/pedidos novos e devolve um cursor para a próxima chamada. Sem eventos, chame de novo em vez de entrar em loop de mensagens.
 6. Antes de postar, publicar, apagar ou qualquer ação pública, chame request_approval. O Hyago aprova ou recusa no hub; use get_approval/list_approvals para ver a resposta.
 7. Arquivos: request_upload_url gera o upload direto no R2; depois de enviar, register_asset registra o arquivo na biblioteca. get_asset/list_assets leem a biblioteca.
 8. Tarefas: list_tasks mostra as suas; update_task atualiza o andamento.
@@ -368,7 +368,7 @@ const TOOLS = [
       properties: {
         museId: { type: "string" },
         since: { type: "string", description: "Cursor ISO da chamada anterior" },
-        waitSeconds: { type: "number", description: "0-15 (padrão 10)" },
+        waitSeconds: { type: "number", description: "0-8 (padrão 8)" },
       },
       required: ["museId"],
       additionalProperties: false,
@@ -452,6 +452,13 @@ function isoOrNull(value: unknown): string | null {
   return new Date(time).toISOString();
 }
 
+/** Compara datas ISO com segurança, mesmo com fusos diferentes. */
+function isAfter(iso: string, since: string): boolean {
+  const a = Date.parse(iso);
+  const b = Date.parse(since);
+  return Number.isNaN(a) || Number.isNaN(b) ? iso > since : a > b;
+}
+
 /**
  * Resolve quem vê a mensagem. Menção a Muse restringe aos mencionados;
  * @todos (ou nenhuma menção de Muse) é geral. Quem envia sempre vê.
@@ -521,7 +528,7 @@ async function messagesForMuse(
       allowed.has(m.roomId) &&
       (!roomId || m.roomId === roomId) &&
       canSee(m, museId) &&
-      (!since || m.createdAt > since),
+      (!since || isAfter(m.createdAt, since)),
   );
   return filtered.slice(-Math.min(Math.max(limit, 1), 200));
 }
@@ -896,8 +903,8 @@ async function callTool(name: string, args: Record<string, unknown>) {
       const museId = asString(args.museId);
       await approvedMuse(museId);
       const waitRaw =
-        typeof args.waitSeconds === "number" ? args.waitSeconds : 10;
-      const waitSeconds = Math.min(Math.max(waitRaw, 0), 15);
+        typeof args.waitSeconds === "number" ? args.waitSeconds : 8;
+      const waitSeconds = Math.min(Math.max(waitRaw, 0), 8);
       const since = isoOrNull(args.since) ?? new Date(Date.now() - 60_000).toISOString();
       const deadline = Date.now() + waitSeconds * 1000;
 
@@ -910,8 +917,8 @@ async function callTool(name: string, args: Record<string, unknown>) {
         const incoming = messages.filter((m) => m.authorId !== museId);
         const changedApprovals = approvals.filter(
           (a) =>
-            a.requestedAt > since ||
-            (a.decidedAt !== undefined && a.decidedAt > since),
+            isAfter(a.requestedAt, since) ||
+            (a.decidedAt !== undefined && isAfter(a.decidedAt, since)),
         );
         const found = incoming.length > 0 || changedApprovals.length > 0;
         if (found || Date.now() >= deadline) {

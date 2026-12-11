@@ -33,6 +33,8 @@ interface SidebarProps {
   onCreateRoom: (name: string, memberIds: string[]) => void;
   onOpenProfile: (muse: Muse) => void;
   onOpenRules: () => void;
+  onOpenApprovals: () => void;
+  pendingApprovals: number;
   onManageMuses: () => void;
   onChangeView: (view: "chat" | "biblioteca") => void;
 }
@@ -49,6 +51,8 @@ export default function Sidebar({
   onCreateRoom,
   onOpenProfile,
   onOpenRules,
+  onOpenApprovals,
+  pendingApprovals,
   onManageMuses,
   onChangeView,
 }: SidebarProps) {
@@ -243,6 +247,20 @@ export default function Sidebar({
         </div>
 
         <div className="space-y-1 border-t border-gray-200 p-3">
+          <button
+            onClick={() => {
+              onOpenApprovals();
+              onClose();
+            }}
+            className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-sm font-medium hover:bg-gray-100"
+          >
+            <span>Aprovações</span>
+            {pendingApprovals > 0 && (
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-xs font-bold text-white">
+                {pendingApprovals}
+              </span>
+            )}
+          </button>
           <button
             onClick={() => {
               onChangeView("biblioteca");

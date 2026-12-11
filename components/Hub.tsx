@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import type {
+  Approval,
   Asset,
   ChatMessage,
   HubData,
@@ -32,6 +33,7 @@ import MuseProfileModal from "./MuseProfileModal";
 import ManageMusesModal from "./ManageMusesModal";
 import RoomPermissionsModal from "./RoomPermissionsModal";
 import RulesPanel from "./RulesPanel";
+import ApprovalsPanel from "./ApprovalsPanel";
 
 /** Chama uma ferramenta do MCP do próprio hub (JSON-RPC). */
 async function callMcpTool(
@@ -123,6 +125,9 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   const [assets, setAssets] = useState<Asset[]>(initialData.assets);
   const [tasks, setTasks] = useState<Task[]>(initialData.tasks);
   const [rules, setRules] = useState<Rule[]>(initialData.rules);
+  const [approvals, setApprovals] = useState<Approval[]>(
+    initialData.approvals,
+  );
 
   const [currentRoomId, setCurrentRoomId] = useState(
     initialData.rooms[0]?.id ?? "geral",
@@ -134,6 +139,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [manageMusesOpen, setManageMusesOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [userName, setUserName] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   /** Id do Muse de teste da simulação (só em modo demonstração). */
@@ -201,6 +207,43 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     });
     return () => unsub();
   }, [currentRoomId]);
+
+  // Tempo real das demais coleções: status dos Muses, tarefas, arquivos,
+  // regras e aprovações atualizam sem recarregar a página. Em modo demo
+  // não há Firestore e o estado local continua mandando.
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const db = getDb();
+    if (!db) return;
+    const listen = <T,>(name: string, apply: (items: T[]) => void) =>
+      onSnapshot(
+        collection(db, name),
+        (snap) => {
+          const items = snap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as object) }) as T,
+          );
+          apply(items);
+        },
+        () => {
+          // Sem permissão/índice: mantém o estado que já está na tela.
+        },
+      );
+    const unsubs = [
+      listen<Muse>("muses", (items) => {
+        if (items.length) setMuses(items);
+      }),
+      listen<Room>("rooms", (items) => {
+        if (items.length) setRooms(items);
+      }),
+      listen<Task>("tasks", setTasks),
+      listen<Asset>("assets", setAssets),
+      listen<Rule>("rules", (items) => {
+        if (items.length) setRules(items);
+      }),
+      listen<Approval>("approvals", setApprovals),
+    ];
+    return () => unsubs.forEach((unsub) => unsub());
+  }, []);
 
   // "Ver como" um Muse: ele só vê as salas das quais é membro.
   const visibleRooms = useMemo(
@@ -278,6 +321,33 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, approved: true }),
+    }).catch(() => {});
+  }
+
+  /** Decide um pedido de permissão de um Muse (aprovar ou recusar). */
+  async function handleDecideApproval(
+    id: string,
+    status: "aprovado" | "recusado",
+    note?: string,
+  ) {
+    const decidedAt = new Date().toISOString();
+    setApprovals((prev) =>
+      prev.map((approval) =>
+        approval.id === id
+          ? {
+              ...approval,
+              status,
+              decidedAt,
+              decidedBy: "hyago",
+              decisionNote: note,
+            }
+          : approval,
+      ),
+    );
+    apiFetch("/api/approvals", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status, note }),
     }).catch(() => {});
   }
 
@@ -420,14 +490,93 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       };
       setRooms((prev) => [...prev, room]);
       setCurrentRoomId(room.id);
+      // Persiste a DM para o Muse encontrar a conversa depois.
+      apiFetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(room),
+      }).catch(() => {});
     }
     setProfileMuse(null);
     setView("chat");
   }
 
+  /** Publica uma mensagem do sistema no chat e persiste na mesma hora. */
+  function makeSystemMessage(roomId: string, content: string): ChatMessage {
+    const sys: ChatMessage = {
+      id: `m-sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      roomId,
+      authorType: "sistema",
+      authorId: "sistema",
+      authorName: "Hub",
+      content,
+      mentions: [],
+      visibleTo: "all",
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, sys]);
+    apiFetch("/api/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sys),
+    }).catch(() => {});
+    return sys;
+  }
+
   async function handleSend(content: string, opts: SendOptions) {
     const roomId = currentRoomId;
+
+    // @status na sala Geral: resumo do que cada Muse terminou e do que
+    // está pendente. Vira uma mensagem do sistema (não do Hyago).
+    if (
+      opts.mentions.includes("status") &&
+      currentRoom?.type === "geral" &&
+      !opts.attachment
+    ) {
+      const stamp = Date.now();
+      const lines = displayMuses.map((muse) => {
+        const mine = tasks.filter((t) => t.assignedTo === muse.id);
+        const done = mine.filter(
+          (t) => t.status === "concluida" || t.status === "postada",
+        );
+        const pending = mine.filter(
+          (t) => t.status !== "concluida" && t.status !== "postada",
+        );
+        const shown = displayStatus(muse, stamp);
+        const pendingTitles = pending
+          .slice(0, 3)
+          .map((t) => `“${t.title}”`)
+          .join(", ");
+        return `${muse.name} (${shown.statusLabel}): ${done.length} concluída(s)${
+          pending.length
+            ? `, ${pending.length} pendente(s)${
+                pendingTitles ? ` — ${pendingTitles}` : ""
+              }`
+            : ""
+        }.`;
+      });
+      const time = new Date(stamp).toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      makeSystemMessage(
+        roomId,
+        `Status da equipe — ${time}\n${lines.join("\n")}`,
+      );
+      return;
+    }
+
     let assetId: string | undefined;
+
+    /** Guarda o arquivo na biblioteca (estado local + servidor). */
+    function registerAsset(asset: Asset) {
+      setAssets((prev) => [asset, ...prev]);
+      apiFetch("/api/assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(asset),
+      }).catch(() => {});
+    }
 
     // /arquivo: pede URL pré-assinada e envia o arquivo direto ao R2.
     if (opts.attachment) {
@@ -470,7 +619,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
           createdAt: new Date().toISOString(),
         };
         assetId = asset.id;
-        setAssets((prev) => [asset, ...prev]);
+        registerAsset(asset);
       } catch {
         // Sem R2 configurado o upload falha — registra o arquivo mesmo assim.
         const asset: Asset = {
@@ -485,7 +634,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
           createdAt: new Date().toISOString(),
         };
         assetId = asset.id;
-        setAssets((prev) => [asset, ...prev]);
+        registerAsset(asset);
       }
     }
 
@@ -515,11 +664,64 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       body: JSON.stringify(msg),
     }).catch(() => {});
 
+    // @sala + @muse: direciona o Muse para a sala/ação. Coloca o Muse na
+    // sala (se ainda não estiver), cria a tarefa lá e avisa na sala alvo.
+    const targetRoomIds = opts.mentions.filter((id) =>
+      rooms.some((r) => r.id === id),
+    );
+    const targetMuseIds = opts.mentions.filter((id) =>
+      muses.some((m) => m.id === id),
+    );
+    const targetRoom = targetRoomIds.length
+      ? rooms.find((r) => r.id === targetRoomIds[0])
+      : undefined;
+    if (targetRoom && targetMuseIds.length > 0) {
+      const newMembers = [
+        ...new Set([...targetRoom.memberIds, ...targetMuseIds]),
+      ];
+      if (newMembers.length !== targetRoom.memberIds.length) {
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.id === targetRoom.id ? { ...r, memberIds: newMembers } : r,
+          ),
+        );
+        apiFetch("/api/rooms", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: targetRoom.id, memberIds: newMembers }),
+        }).catch(() => {});
+      }
+      const title =
+        content.length > 140 ? `${content.slice(0, 137)}...` : content;
+      const directed: Task[] = targetMuseIds.map((museId, i) => ({
+        id: `t-${Date.now()}-dir-${i}`,
+        title,
+        roomId: targetRoom.id,
+        assignedTo: museId,
+        status: "a_fazer",
+        createdAt: new Date().toISOString(),
+      }));
+      setTasks((prev) => [...prev, ...directed]);
+      directed.forEach((task) =>
+        apiFetch("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(task),
+        }).catch(() => {}),
+      );
+      const names = targetMuseIds
+        .map((id) => muses.find((m) => m.id === id)?.name ?? id)
+        .join(", ");
+      makeSystemMessage(
+        targetRoom.id,
+        `Hyago direcionou ${names} para esta sala: ${title}`,
+      );
+    }
+
     // Caixa de entrada: pedido com arquivo é dividido em tarefas por função.
     // Só cria tarefa para os Muses APROVADOS que ainda existem no hub.
     if (assetId) {
-      const assetName =
-        assets.find((a) => a.id === assetId)?.name ?? "o arquivo";
+      const assetName = opts.attachment?.name ?? "o arquivo";
       const splitTargets = [
         { id: "teo", title: `Preparar e revisar ${assetName}` },
         { id: "lu", title: `Postar ${assetName} no Instagram @reithomato` },
@@ -547,20 +749,12 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         const who = created.map(
           (t) => muses.find((m) => m.id === t.assignedTo)?.name ?? t.assignedTo,
         );
-        const sys: ChatMessage = {
-          id: `m-sys-${Date.now()}`,
+        makeSystemMessage(
           roomId,
-          authorType: "sistema",
-          authorId: "sistema",
-          authorName: "Hub",
-          content: `O Hub dividiu este pedido em ${created.length} ${
+          `O Hub dividiu este pedido em ${created.length} ${
             created.length === 1 ? "tarefa" : "tarefas"
           } (${who.join(", ")}).`,
-          mentions: [],
-          visibleTo: "all",
-          createdAt: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, sys]);
+        );
       }
     }
   }
@@ -570,7 +764,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       <Sidebar
         rooms={visibleRooms}
         muses={displayMuses}
-        tasks={tasks}
+        tasks={persona === "hyago" ? tasks : tasks.filter((t) => t.assignedTo === persona)}
         currentRoomId={currentRoomId}
         view={view}
         open={sidebarOpen}
@@ -582,6 +776,10 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         onCreateRoom={handleCreateRoom}
         onOpenProfile={setProfileMuse}
         onOpenRules={() => setRulesOpen(true)}
+        onOpenApprovals={() => setApprovalsOpen(true)}
+        pendingApprovals={
+          approvals.filter((a) => a.status === "pendente").length
+        }
         onManageMuses={() => setManageMusesOpen(true)}
         onChangeView={setView}
       />
@@ -596,6 +794,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
             messages={roomMessages}
             muses={displayMuses}
             assets={assets}
+            approvals={approvals}
             persona={persona}
             mode={initialData.mode}
             userName={userName}
@@ -604,6 +803,8 @@ export default function Hub({ initialData }: { initialData: HubData }) {
             onOpenProfile={setProfileMuse}
             onOpenRules={() => setRulesOpen(true)}
             onOpenPermissions={() => setPermissionsOpen(true)}
+            onOpenApprovals={() => setApprovalsOpen(true)}
+            onDecideApproval={handleDecideApproval}
             onMenuClick={() => setSidebarOpen(true)}
             onPersonaChange={setPersona}
             onSignIn={handleSignIn}
@@ -617,8 +818,16 @@ export default function Hub({ initialData }: { initialData: HubData }) {
           muse={profileMuse}
           tasks={tasks}
           messages={messages}
+          approvals={approvals}
+          rooms={rooms}
           onClose={() => setProfileMuse(null)}
           onStartDM={handleStartDM}
+          onOpenAccount={(muse) => {
+            setPersona(muse.id);
+            setProfileMuse(null);
+            setView("chat");
+          }}
+          onDecideApproval={handleDecideApproval}
         />
       )}
       <ManageMusesModal
@@ -646,6 +855,14 @@ export default function Hub({ initialData }: { initialData: HubData }) {
         onCreate={handleCreateRule}
         onUpdate={handleUpdateRule}
         onDelete={handleDeleteRule}
+      />
+      <ApprovalsPanel
+        open={approvalsOpen}
+        approvals={approvals}
+        muses={displayMuses}
+        rooms={rooms}
+        onClose={() => setApprovalsOpen(false)}
+        onDecide={handleDecideApproval}
       />
     </div>
   );

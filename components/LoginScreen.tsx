@@ -14,12 +14,34 @@ import {
   signOut,
 } from "@/lib/firebase";
 
+/** Código cru do erro do Firebase (ex.: auth/unauthorized-domain). */
+function errorCode(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err
+    ? String((err as { code: unknown }).code)
+    : "sem-codigo";
+}
+
+// TEMPORÁRIO: manda o diagnóstico do login para o log do servidor, para
+// ler o erro mesmo quando ele some da tela rápido demais. Sem segredos:
+// só estados e códigos de erro. keepalive para sobreviver ao reload.
+async function reportDiag(report: Record<string, string>): Promise<void> {
+  try {
+    await fetch("/api/auth/diag", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(report),
+      keepalive: true,
+    });
+  } catch {
+    // Diagnóstico não pode quebrar o login.
+  }
+}
+
+const LAST_ERROR_KEY = "cdm-ultimo-erro-login";
+
 /** Mensagem legível para os erros do login com Google. */
 function loginErrorMessage(err: unknown): string {
-  const code =
-    typeof err === "object" && err !== null && "code" in err
-      ? String((err as { code: unknown }).code)
-      : "";
+  const code = errorCode(err);
   if (code === "auth/unauthorized-domain") {
     return "O domínio do site ainda não está autorizado no Firebase. Avise o Teo para liberar o domínio.";
   }
@@ -82,6 +104,8 @@ async function createOwnerSession(idToken: string): Promise<number> {
 export default function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // TEMPORÁRIO: último erro guardado, para não sumir com o reload.
+  const [lastError, setLastError] = useState<string | null>(null);
   const [diag, setDiag] = useState<Diag>({
     redirect: "aguardando",
     usuario: "nenhum",
@@ -96,11 +120,36 @@ export default function LoginScreen() {
   async function attemptSession(origin: string): Promise<boolean> {
     if (tried.current) return false;
     tried.current = true;
+    // TEMPORÁRIO: relatório do diagnóstico para o log do servidor.
+    const extras = readDiagExtras();
+    const report: Record<string, string> = {
+      origin,
+      redirect: "aguardando",
+      usuario: "nenhum",
+      sessao: "não tentada",
+      ss: extras.ss,
+      url: extras.url,
+      erro: "",
+    };
+    const fail = (message: string): false => {
+      report.erro = message;
+      try {
+        window.sessionStorage.setItem(LAST_ERROR_KEY, message);
+      } catch {
+        // Sem sessionStorage, o erro fica só na tela e no log.
+      }
+      setError(message);
+      void reportDiag(report);
+      return false;
+    };
     try {
       const result = await getGoogleRedirectResult();
       if (result) {
+        report.redirect = "ok";
         setDiag((d) => ({ ...d, redirect: "ok" }));
         const idToken = await result.user.getIdToken();
+        report.usuario = result.user.email ?? "sem e-mail";
+        report.sessao = "criando…";
         setDiag((d) => ({
           ...d,
           usuario: result.user.email ?? "sem e-mail",
@@ -108,25 +157,30 @@ export default function LoginScreen() {
         }));
         const status = await createOwnerSession(idToken);
         if (status === 200) {
+          report.sessao = "ok";
           setDiag((d) => ({ ...d, sessao: "ok" }));
+          await reportDiag(report);
           window.location.reload();
           return true;
         }
+        report.sessao = `falhou ${status}`;
         setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
         // Conta válida no Google, mas não é a dona do hub: sai e avisa.
         const auth = getFirebaseAuth();
         if (auth) await signOut(auth);
-        setError("Essa conta Google não é a dona do hub. Entre com a conta do dono.");
-        return false;
+        return fail(
+          "Essa conta Google não é a dona do hub. Entre com a conta do dono.",
+        );
       }
+      report.redirect = "sem resultado";
       setDiag((d) => ({ ...d, redirect: "sem resultado" }));
     } catch (err) {
+      report.redirect = `erro ${errorCode(err)}`;
       setDiag((d) => ({
         ...d,
         redirect: `erro ${loginErrorMessage(err)}`,
       }));
-      setError(loginErrorMessage(err));
-      return false;
+      return fail(`${errorCode(err)}: ${loginErrorMessage(err)}`);
     }
 
     // Sem resultado de redirect: tenta o usuário já logado no navegador.
@@ -134,8 +188,11 @@ export default function LoginScreen() {
     const user = auth?.currentUser ?? null;
     if (!user) {
       setDiag((d) => ({ ...d, usuario: "nenhum" }));
+      void reportDiag(report);
       return false;
     }
+    report.usuario = user.email ?? "sem e-mail";
+    report.sessao = "criando…";
     setDiag((d) => ({
       ...d,
       usuario: user.email ?? "sem e-mail",
@@ -145,25 +202,34 @@ export default function LoginScreen() {
       const idToken = await user.getIdToken();
       const status = await createOwnerSession(idToken);
       if (status === 200) {
+        report.sessao = "ok";
         setDiag((d) => ({ ...d, sessao: "ok" }));
+        await reportDiag(report);
         window.location.reload();
         return true;
       }
+      report.sessao = `falhou ${status}`;
       setDiag((d) => ({ ...d, sessao: `falhou ${status}` }));
-      setError(
+      return fail(
         `Não consegui criar a sessão no hub (erro ${status}). Avise o Teo.`,
       );
-      return false;
-    } catch {
+    } catch (err) {
+      report.sessao = "falhou rede";
       setDiag((d) => ({ ...d, sessao: "falhou rede" }));
-      setError("Não consegui falar com o hub. Tente de novo.");
-      return false;
+      return fail(
+        `${errorCode(err)}: Não consegui falar com o hub. Tente de novo.`,
+      );
     }
   }
 
   // Volta do Google (login por redirect) e usuário já logado: tenta a sessão.
   useEffect(() => {
     setDiag((d) => ({ ...d, ...readDiagExtras() }));
+    try {
+      setLastError(window.sessionStorage.getItem(LAST_ERROR_KEY));
+    } catch {
+      // Sem sessionStorage, segue sem o último erro.
+    }
     let cancelled = false;
     (async () => {
       if (cancelled) return;
@@ -209,13 +275,33 @@ export default function LoginScreen() {
 
   async function handleLogin() {
     setError(null);
+    setLastError(null);
+    try {
+      window.sessionStorage.removeItem(LAST_ERROR_KEY);
+    } catch {
+      // Sem sessionStorage, segue o login.
+    }
     setBusy(true);
     try {
       // Redirect: a página sai para o Google e volta sozinha; o resultado
       // é lido pela tentativa acima. Se o redirect falhar, cai no catch.
       await signInWithGoogle();
     } catch (err) {
-      setError(loginErrorMessage(err));
+      const message = `${errorCode(err)}: ${loginErrorMessage(err)}`;
+      try {
+        window.sessionStorage.setItem(LAST_ERROR_KEY, message);
+      } catch {
+        // Sem sessionStorage, o erro fica só na tela e no log.
+      }
+      setError(message);
+      void reportDiag({
+        origin: "click",
+        redirect: "erro no clique",
+        usuario: "nenhum",
+        sessao: "não tentada",
+        ...readDiagExtras(),
+        erro: message,
+      });
       setBusy(false);
     }
   }
@@ -237,6 +323,12 @@ export default function LoginScreen() {
       </button>
       {error && (
         <p className="max-w-xs text-center text-sm text-red-600">{error}</p>
+      )}
+      {/* TEMPORÁRIO: último erro guardado (sobrevive ao reload). */}
+      {!error && lastError && (
+        <p className="max-w-xs text-center text-sm text-red-600">
+          último erro: {lastError}
+        </p>
       )}
       {/* TEMPORÁRIO: diagnóstico visível do login (remover depois). */}
       <p className="max-w-xs text-center text-xs text-gray-400">

@@ -18,7 +18,12 @@ async function HubLoader() {
 // Portão do hub: sem sessão válida do dono, nenhum dado é renderizado
 // no servidor — só a tela de login. Fica dentro do Suspense porque
 // `cookies()` é dado de requisição e não pode ser pré-renderizado.
+// O `connection()` é obrigatório aqui: sem ele, com Cache Components, o
+// Gate era avaliado no build (sem cookies → sem sessão) e a tela de
+// login ficava congelada no cache da borda — o login nunca entrava,
+// porque a sessão nunca era conferida na requisição de verdade.
 async function Gate() {
+  await connection();
   const session = await getOwnerSession();
   if (!session) {
     return <LoginScreen />;

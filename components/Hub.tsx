@@ -20,12 +20,18 @@ import type {
 } from "@/lib/types";
 import { displayStatus } from "@/lib/muse-status";
 import {
+  clearPendingRedirect,
   getDb,
   getFirebaseAuth,
   isFirebaseConfigured,
   signInWithGoogle,
   signOut,
 } from "@/lib/firebase";
+import {
+  createOwnerSession,
+  loginErrorMessage,
+  sessionErrorMessage,
+} from "@/lib/login";
 import Sidebar from "./Sidebar";
 import ChatArea, { type SendOptions } from "./ChatArea";
 import MediaLibrary from "./MediaLibrary";
@@ -273,13 +279,23 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   async function handleSignIn() {
     setAuthError(null);
     try {
-      // Redirect para o Google: a página volta sozinha e a LoginScreen
-      // cria a sessão com o resultado. Se o redirect falhar, cai no catch.
-      await signInWithGoogle();
-    } catch {
-      setAuthError(
-        "Não foi possível entrar com o Google. Tente de novo.",
-      );
+      // Popup primeiro; redirect só se o navegador bloquear a janela.
+      // Com o popup, a credencial volta aqui mesmo: troca o token pela
+      // sessão do dono e recarrega para o servidor renderizar o hub.
+      const outcome = await signInWithGoogle();
+      if (outcome.method === "popup") {
+        const idToken = await outcome.credential.user.getIdToken();
+        const session = await createOwnerSession(idToken);
+        if (!session.ok) {
+          setAuthError(sessionErrorMessage(session));
+          return;
+        }
+        window.location.reload();
+      }
+      // Redirect: a página saiu para o Google e volta sozinha.
+    } catch (err) {
+      clearPendingRedirect();
+      setAuthError(loginErrorMessage(err));
     }
   }
 

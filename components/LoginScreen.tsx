@@ -92,23 +92,37 @@ export default function LoginScreen() {
     ss: "?",
     url: "?",
   });
-  // Uma tentativa passiva por vez (mount + onAuthStateChanged não se
-  // atropelam). A tentativa do clique sempre roda, com a credencial do
-  // popup em mãos, para nunca ser engolida por uma passiva em andamento.
+  // Uma tentativa por vez: mount, onAuthStateChanged e o clique do popup
+  // não podem criar a sessão em paralelo. Dois POSTs ao mesmo tempo
+  // faziam um reload abortar o fetch do outro, e a tela mostrava
+  // "não consegui falar com o hub" mesmo com o login já concluído.
   const inFlight = useRef<Promise<boolean> | null>(null);
+  // Enquanto o popup do clique está aberto, o onAuthStateChanged não
+  // dispara outra tentativa: quem cria a sessão é o próprio clique.
+  const clicking = useRef(false);
 
   function attemptSession(
     origin: string,
     credential?: UserCredential,
   ): Promise<boolean> {
-    if (!credential && inFlight.current) return inFlight.current;
+    if (!inFlight.current) return startAttempt(origin, credential);
+    if (!credential) return inFlight.current;
+    // Chegou a credencial do popup com uma tentativa passiva em curso:
+    // espera ela terminar e só repete se ela não criou a sessão.
+    return inFlight.current.then((ok) =>
+      ok ? true : startAttempt(origin, credential),
+    );
+  }
+
+  function startAttempt(
+    origin: string,
+    credential?: UserCredential,
+  ): Promise<boolean> {
     const run = runAttempt(origin, credential);
-    if (!credential) {
-      inFlight.current = run;
-      void run.finally(() => {
-        if (inFlight.current === run) inFlight.current = null;
-      });
-    }
+    inFlight.current = run;
+    void run.finally(() => {
+      if (inFlight.current === run) inFlight.current = null;
+    });
     return run;
   }
 
@@ -207,6 +221,11 @@ export default function LoginScreen() {
       if (session.ok) {
         report.sessao = "ok";
         setDiag((d) => ({ ...d, sessao: "ok" }));
+        try {
+          window.sessionStorage.removeItem(LAST_ERROR_KEY);
+        } catch {
+          // Sem sessionStorage, não há erro guardado para limpar.
+        }
         await reportDiag(report);
         window.location.reload();
         return true;
@@ -249,7 +268,7 @@ export default function LoginScreen() {
     const auth = getFirebaseAuth();
     if (!auth) return;
     const unsub = onAuthStateChanged(auth, (u) => {
-      if (u) void attemptSession("auth-state");
+      if (u && !clicking.current) void attemptSession("auth-state");
     });
     return unsub;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -282,6 +301,7 @@ export default function LoginScreen() {
     } catch {
       // Sem sessionStorage, segue o login.
     }
+    clicking.current = true;
     setBusy(true);
     try {
       const outcome = await signInWithGoogle();
@@ -310,6 +330,7 @@ export default function LoginScreen() {
         erro: message,
       });
     } finally {
+      clicking.current = false;
       setBusy(false);
     }
   }

@@ -211,6 +211,11 @@ export default function Sidebar({
               </li>
             ))}
           </ul>
+          {muses.length === 0 && (
+            <p className="px-2 py-1 text-xs text-gray-400">
+              Nenhum Muse conectado ainda.
+            </p>
+          )}
           <button
             onClick={onManageMuses}
             className="mt-2 w-full rounded-md border border-gray-300 px-2 py-1.5 text-left text-sm font-medium hover:bg-gray-100"

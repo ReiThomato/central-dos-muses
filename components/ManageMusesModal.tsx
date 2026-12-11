@@ -100,6 +100,10 @@ export default function ManageMusesModal({
 }: ManageMusesModalProps) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [connectorState, setConnectorState] = useState<
+    "idle" | "loading" | "copied"
+  >("idle");
+  const [connectorError, setConnectorError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -113,6 +117,36 @@ export default function ManageMusesModal({
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
+    }
+  }
+
+  /**
+   * Copia o conector COMPLETO (endpoint + chave). A chave vem do servidor
+   * numa rota só do dono: é ela que o Muse precisa para se conectar; sem
+   * isso, o pedido de conexão do Muse nunca chega ao hub.
+   */
+  async function copyConnector() {
+    setConnectorError(null);
+    setConnectorState("loading");
+    try {
+      const res = await fetch("/api/mcp/connector", { cache: "no-store" });
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.url) {
+        setConnectorError(
+          data.error ?? "Não consegui gerar o conector agora.",
+        );
+        setConnectorState("idle");
+        return;
+      }
+      await navigator.clipboard.writeText(data.url);
+      setConnectorState("copied");
+      setTimeout(() => setConnectorState("idle"), 2500);
+    } catch {
+      setConnectorError("Não consegui gerar o conector agora.");
+      setConnectorState("idle");
     }
   }
 
@@ -253,6 +287,24 @@ export default function ManageMusesModal({
               {copied ? "Copiado!" : "Copiar"}
             </button>
           </div>
+          <button
+            onClick={copyConnector}
+            disabled={connectorState === "loading"}
+            className="mt-2 w-full rounded-md bg-gray-900 px-2 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+          >
+            {connectorState === "loading"
+              ? "Gerando conector…"
+              : connectorState === "copied"
+                ? "Conector copiado! Cole na configuração do Muse."
+                : "Copiar conector completo (com a chave)"}
+          </button>
+          <p className="mt-1 text-[11px] text-gray-500">
+            O conector completo inclui a chave secreta do hub. Entregue-o
+            apenas ao Muse que você quer conectar — não publique.
+          </p>
+          {connectorError && (
+            <p className="mt-1 text-[11px] text-red-600">{connectorError}</p>
+          )}
           <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-gray-600">
             <li>
               O Muse conecta esse endereço como conector MCP (Streamable

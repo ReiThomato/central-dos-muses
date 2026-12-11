@@ -212,7 +212,9 @@ export default function ChatArea({
             {room
               ? members.length > 0
                 ? `Podem ver: ${members.map((m) => m.name).join(", ")}`
-                : "Sala individual"
+                : room.type === "dm"
+                  ? "Sala individual"
+                  : "Nenhum Muse nesta sala ainda"
               : ""}
           </p>
         </div>

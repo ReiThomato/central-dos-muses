@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import type {
   Approval,
   Asset,
@@ -147,6 +147,13 @@ export default function Hub({ initialData }: { initialData: HubData }) {
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [userName, setUserName] = useState<string | null>(null);
+  /**
+   * Usuário do Firebase no navegador. Só com ele as assinaturas em tempo
+   * real do Firestore começam: as regras exigem `request.auth`, e
+   * assinar antes da sessão do cliente terminar de restaurar dava
+   * "permission denied" e a tela parava de receber novidades.
+   */
+  const [fbUser, setFbUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   /** Id do Muse de teste da simulação (só em modo demonstração). */
   const [simulatedMuseId, setSimulatedMuseId] = useState<string | null>(null);
@@ -177,6 +184,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
     const auth = getFirebaseAuth();
     if (!auth) return;
     return onAuthStateChanged(auth, (u) => {
+      setFbUser(u);
       setUserName(u ? (u.displayName ?? u.email ?? "Você") : null);
     });
   }, []);
@@ -192,7 +200,7 @@ export default function Hub({ initialData }: { initialData: HubData }) {
 
   // Tempo real: escuta as mensagens da sala aberta no Firestore.
   useEffect(() => {
-    if (!isFirebaseConfigured) return;
+    if (!isFirebaseConfigured || !fbUser) return;
     const db = getDb();
     if (!db) return;
     const q = query(
@@ -200,25 +208,36 @@ export default function Hub({ initialData }: { initialData: HubData }) {
       where("roomId", "==", currentRoomId),
       orderBy("createdAt", "asc"),
     );
-    const unsub = onSnapshot(q, (snap) => {
-      const live = snap.docs.map(
-        (d) => ({ id: d.id, ...(d.data() as object) }) as ChatMessage,
-      );
-      setMessages((prev) => {
-        const others = prev.filter((m) => m.roomId !== currentRoomId);
-        return [...others, ...live].sort((a, b) =>
-          a.createdAt.localeCompare(b.createdAt),
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const live = snap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as object) }) as ChatMessage,
         );
-      });
-    });
+        setMessages((prev) => {
+          const others = prev.filter((m) => m.roomId !== currentRoomId);
+          return [...others, ...live].sort((a, b) =>
+            a.createdAt.localeCompare(b.createdAt),
+          );
+        });
+      },
+      (error) => {
+        console.warn("[hub] tempo real das mensagens falhou:", error.message);
+      },
+    );
     return () => unsub();
-  }, [currentRoomId]);
+  }, [currentRoomId, fbUser]);
 
   // Tempo real das demais coleções: status dos Muses, tarefas, arquivos,
   // regras e aprovações atualizam sem recarregar a página. Em modo demo
   // não há Firestore e o estado local continua mandando.
+  //
+  // Um snapshot VAZIO também é aplicado: antes, `if (items.length)` era
+  // ignorado, então apagar o último Muse (ou a última regra) deixava o
+  // item fantasma na tela até recarregar — e, ao recarregar, o seed o
+  // ressuscitava.
   useEffect(() => {
-    if (!isFirebaseConfigured) return;
+    if (!isFirebaseConfigured || !fbUser) return;
     const db = getDb();
     if (!db) return;
     const listen = <T,>(name: string, apply: (items: T[]) => void) =>
@@ -230,26 +249,22 @@ export default function Hub({ initialData }: { initialData: HubData }) {
           );
           apply(items);
         },
-        () => {
-          // Sem permissão/índice: mantém o estado que já está na tela.
+        (error) => {
+          // Sem permissão/índice: mantém o estado que já está na tela,
+          // mas deixa o motivo no console (não some em silêncio).
+          console.warn(`[hub] tempo real de ${name} falhou:`, error.message);
         },
       );
     const unsubs = [
-      listen<Muse>("muses", (items) => {
-        if (items.length) setMuses(items);
-      }),
-      listen<Room>("rooms", (items) => {
-        if (items.length) setRooms(items);
-      }),
+      listen<Muse>("muses", setMuses),
+      listen<Room>("rooms", setRooms),
       listen<Task>("tasks", setTasks),
       listen<Asset>("assets", setAssets),
-      listen<Rule>("rules", (items) => {
-        if (items.length) setRules(items);
-      }),
+      listen<Rule>("rules", setRules),
       listen<Approval>("approvals", setApprovals),
     ];
     return () => unsubs.forEach((unsub) => unsub());
-  }, []);
+  }, [fbUser]);
 
   // "Ver como" um Muse: ele só vê as salas das quais é membro.
   const visibleRooms = useMemo(

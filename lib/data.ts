@@ -124,7 +124,16 @@ export async function ensureSeedLive(): Promise<void> {
   return seedInFlight;
 }
 
-/** Dados iniciais da página. Em caso de qualquer erro no Firestore, cai para o seed. */
+/**
+ * Dados iniciais da página.
+ *
+ * Em modo ao vivo, o Firestore é a ÚNICA fonte de verdade — inclusive
+ * quando uma coleção está vazia. Cair para o seed quando a coleção está
+ * vazia era o que ressuscitava Muses, salas e regras que o Hyago tinha
+ * acabado de apagar: o banco estava vazio, mas a tela mostrava o seed de
+ * novo. O seed só entra UMA vez, pelo `ensureSeedLive` (marcador
+ * `meta/hub`); depois disso, apagar é apagar.
+ */
 export async function getInitialData(): Promise<HubData> {
   if (!isLiveMode) return { ...seedData, mode: "demo" };
   try {
@@ -150,35 +159,48 @@ export async function getInitialData(): Promise<HubData> {
     ]);
     return {
       mode: "live",
-      muses: muses.length ? muses : seedData.muses,
-      rooms: rooms.length ? rooms : seedData.rooms,
-      roomMembers: roomMembers.length ? roomMembers : seedData.roomMembers,
-      messages: messages.length ? messages : seedData.messages,
-      assets: assets.length ? assets : seedData.assets,
-      tasks: tasks.length ? tasks : seedData.tasks,
-      rules: rules.length ? rules : seedData.rules,
-      approvals: approvals.length ? approvals : seedData.approvals,
+      muses,
+      rooms,
+      roomMembers,
+      messages,
+      assets,
+      tasks,
+      rules,
+      approvals,
     };
-  } catch {
-    return { ...seedData, mode: "demo" };
+  } catch (err) {
+    // Nunca mascare uma falha do Firestore com dados de exemplo: o hub
+    // ao vivo precisa mostrar o estado real (vazio), não uma equipe fake.
+    console.error(
+      "[data] getInitialData falhou:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return {
+      mode: "live",
+      muses: [],
+      rooms: [],
+      roomMembers: [],
+      messages: [],
+      assets: [],
+      tasks: [],
+      rules: [],
+      approvals: [],
+    };
   }
 }
 
 export async function listRoomsLive(): Promise<Room[]> {
   if (!isLiveMode) return seedData.rooms;
   await ensureSeedLive();
-  const rooms = await listCollection<Room>("rooms");
-  // Fallback de segurança: se a leitura falhar/vier vazia, as salas do
-  // seed continuam sendo a estrutura real do hub.
-  return rooms.length ? rooms : seedData.rooms;
+  // Vazio é um estado válido: não volta para o seed (ver getInitialData).
+  return listCollection<Room>("rooms");
 }
 
 /** Regras do hub. Os Muses leem para guardar na própria memória. */
 export async function listRulesLive(): Promise<Rule[]> {
   if (!isLiveMode) return seedData.rules;
   await ensureSeedLive();
-  const rules = await listCollection<Rule>("rules");
-  return rules.length ? rules : seedData.rules;
+  return listCollection<Rule>("rules");
 }
 
 /** Lista os arquivos da biblioteca, opcionalmente por autor. */
@@ -191,8 +213,7 @@ export async function listAssetsLive(filters?: {
     );
   }
   const assets = await listCollection<Asset>("assets");
-  const all = assets.length ? assets : seedData.assets;
-  return all
+  return assets
     .filter((a) => !filters?.createdBy || a.createdBy === filters.createdBy)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -242,9 +263,7 @@ export async function listTasksLive(filters?: {
     );
   }
   const tasks = await listCollection<Task>("tasks");
-  // Banco vazio: cai para o seed (hoje vazio, como na página).
-  const all = tasks.length ? tasks : seedData.tasks;
-  return all.filter(
+  return tasks.filter(
     (t) =>
       (!filters?.status || t.status === filters.status) &&
       (!filters?.assignedTo || t.assignedTo === filters.assignedTo),
@@ -258,10 +277,7 @@ export async function getAssetLive(assetId: string): Promise<Asset | null> {
   const db = getAdminDb();
   if (!db) return null;
   const doc = await db.collection("assets").doc(assetId).get();
-  if (!doc.exists) {
-    // Banco vazio: cai para o seed (hoje vazio, como na página).
-    return seedData.assets.find((a) => a.id === assetId) ?? null;
-  }
+  if (!doc.exists) return null;
   return withId<Asset>(doc.id, doc.data() as DocData);
 }
 
@@ -269,8 +285,7 @@ export async function getAssetLive(assetId: string): Promise<Asset | null> {
 export async function listMusesLive(): Promise<Muse[]> {
   if (!isLiveMode) return seedData.muses;
   await ensureSeedLive();
-  const muses = await listCollection<Muse>("muses");
-  return muses.length ? muses : seedData.muses;
+  return listCollection<Muse>("muses");
 }
 
 export async function getMuseLive(id: string): Promise<Muse | null> {

@@ -42,6 +42,44 @@ async function listCollection<T>(name: string): Promise<T[]> {
   return snap.docs.map((d) => withId<T>(d.id, d.data() as DocData));
 }
 
+/**
+ * Campainha do hub: o documento `meta/pulse` guarda, por Muse, o horário
+ * da última atividade dirigida a ele (mensagem nas salas dele, tarefa
+ * atribuída, aprovação decidida). Sem conteúdo nenhum — é só um sinal.
+ * O vigia de cada Muse consulta esse sinal pelo endpoint público
+ * /api/pulse e acorda o Muse quando o horário muda. Um documento só:
+ * cada consulta custa uma leitura.
+ */
+export async function touchPulseLive(
+  museIds: string[],
+  at: string,
+): Promise<void> {
+  if (!isLiveMode || museIds.length === 0) return;
+  const db = getAdminDb();
+  if (!db) return;
+  const patch: Record<string, string> = {};
+  for (const id of museIds) {
+    if (id) patch[id] = at;
+  }
+  if (Object.keys(patch).length === 0) return;
+  try {
+    await db.collection("meta").doc("pulse").set(patch, { merge: true });
+  } catch {
+    // A campainha nunca pode quebrar a escrita principal.
+  }
+}
+
+/** Horário da última atividade dirigida ao Muse, ou null se nunca houve. */
+export async function getPulseLive(museId: string): Promise<string | null> {
+  if (!isLiveMode) return null;
+  const db = getAdminDb();
+  if (!db) return null;
+  const doc = await db.collection("meta").doc("pulse").get();
+  if (!doc.exists) return null;
+  const value = (doc.data() as DocData)[museId];
+  return typeof value === "string" ? value : null;
+}
+
 /** Últimas mensagens do hub (mais antigas primeiro). */
 export async function listMessagesLive(limit = 500): Promise<ChatMessage[]> {
   if (!isLiveMode) return seedData.messages;
@@ -539,6 +577,22 @@ export async function insertMessageLive(
   if (!db) return created;
   const { id, ...data } = created;
   await db.collection("messages").doc(id).set(data);
+  // Campainha: acorda os outros membros da sala e os Muses mencionados.
+  try {
+    const roomDoc = await db.collection("rooms").doc(created.roomId).get();
+    const memberIds = roomDoc.exists
+      ? ((roomDoc.data() as DocData).memberIds as string[] | undefined) ?? []
+      : [];
+    const mentioned = (created.mentions ?? []).filter((m) =>
+      m.startsWith("muse-"),
+    );
+    const targets = [...new Set([...memberIds, ...mentioned])].filter(
+      (m) => m !== created.authorId,
+    );
+    await touchPulseLive(targets, created.createdAt);
+  } catch {
+    // A campainha nunca pode quebrar o envio da mensagem.
+  }
   return created;
 }
 
@@ -583,6 +637,9 @@ export async function insertTaskLive(
   if (!db) return created;
   const { id, ...data } = created;
   await db.collection("tasks").doc(id).set(data, { merge: true });
+  if (created.assignedTo) {
+    await touchPulseLive([created.assignedTo], created.createdAt);
+  }
   return created;
 }
 
@@ -608,7 +665,11 @@ export async function updateTaskLive(
   if (!doc.exists) return null;
   await ref.set(patch, { merge: true });
   const updated = await ref.get();
-  return withId<Task>(id, updated.data() as DocData);
+  const task = withId<Task>(id, updated.data() as DocData);
+  if (task.assignedTo) {
+    await touchPulseLive([task.assignedTo], new Date().toISOString());
+  }
+  return task;
 }
 
 /** Registra um arquivo na biblioteca depois do upload direto no R2. */
@@ -688,16 +749,21 @@ export async function updateApprovalLive(
   const ref = db.collection("approvals").doc(id);
   const doc = await ref.get();
   if (!doc.exists) return null;
+  const decidedAt = patch.decidedAt ?? new Date().toISOString();
   await ref.set(
     {
       ...patch,
-      decidedAt: patch.decidedAt ?? new Date().toISOString(),
+      decidedAt,
       decidedBy: patch.decidedBy ?? "hyago",
     },
     { merge: true },
   );
   const updated = await ref.get();
-  return withId<Approval>(id, updated.data() as DocData);
+  const approval = withId<Approval>(id, updated.data() as DocData);
+  if (approval.museId) {
+    await touchPulseLive([approval.museId], decidedAt);
+  }
+  return approval;
 }
 
 const MUSE_STATUS_LABEL: Record<MuseStatus, string> = {
